@@ -113,7 +113,7 @@ export function validateAgentFolder(dir: string, config: Pick<AgentsConfig, 'ena
   return problems;
 }
 
-export const TRIGGER_FORMS = 'TEAM:LABEL (Linear), voidtrack:TEAM:LABEL, or cron:SCHEDULE:TASK';
+export const TRIGGER_FORMS = 'TEAM:LABEL (Linear), voidtrack:TEAM[@WORKSPACE]:LABEL, or cron:SCHEDULE:TASK';
 
 // "ENG:vs-plan" (Linear, also "linear:ENG:vs-plan"), "voidtrack:ORG:vs-start"
 // or "cron:0 5 * * 1:Update the dependencies" into a trigger. Teams are
@@ -129,9 +129,14 @@ export function parseTrigger(input: string): Trigger | null {
   }
   const m = /^(linear|voidtrack):/.test(text) ? /^(linear|voidtrack):([^:]+):(.+)$/.exec(text) : /^()([^:]+):(.+)$/.exec(text);
   if (!m) return null;
-  const team = m[2]!.trim().toUpperCase();
+  const source = (m[1] || 'linear') as 'linear' | 'voidtrack';
+  // A VoidTrack team may name its workspace: "VB@my-workspace".
+  const [teamPart, workspacePart] = source === 'voidtrack' ? m[2]!.split('@') : [m[2]!];
+  const team = teamPart!.trim().toUpperCase();
+  const workspace = workspacePart?.trim();
   const label = m[3]!.trim();
-  return team && label ? { source: (m[1] || 'linear') as 'linear' | 'voidtrack', team, label } : null;
+  if (!team || !label || workspace === '') return null;
+  return workspace ? { source, team, label, workspace } : { source, team, label };
 }
 
 export const sameTrigger = (a: Trigger, b: Trigger) => triggerSpec(a) === triggerSpec(b);

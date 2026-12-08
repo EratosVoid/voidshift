@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lastDue, matches, parseCron } from '../src/cron.ts';
-import { DEFAULTS, agentsDir, triggerSpec, type Trigger, type Workflow } from '../src/config.ts';
+import { DEFAULTS, agentsDir, triggerSpec, voidtrackWorkspaces, type Trigger, type Workflow } from '../src/config.ts';
 import { parseTrigger, sameTrigger, validateWorkflow } from '../src/manage.ts';
 import { createVoidTrack, mapIssue } from '../src/voidtrack.ts';
 import { cronCard, nextJob, runCard, tick, type RunContext } from '../src/runner.ts';
@@ -44,6 +44,7 @@ test('trigger strings round trip for Linear, VoidTrack and cron', () => {
     ['eng:vs-plan', { source: 'linear', team: 'ENG', label: 'vs-plan' }],
     ['linear:ENG:vs-plan', { source: 'linear', team: 'ENG', label: 'vs-plan' }],
     ['voidtrack:org:vs-start', { source: 'voidtrack', team: 'ORG', label: 'vs-start' }],
+    ['voidtrack:vb@ai-content-studio:vb-make', { source: 'voidtrack', team: 'VB', label: 'vb-make', workspace: 'ai-content-studio' }],
     ['cron:0  5 * * 1:Update deps: all of them', { source: 'cron', schedule: '0 5 * * 1', task: 'Update deps: all of them' }],
   ];
   for (const [input, want] of cases) {
@@ -51,7 +52,7 @@ test('trigger strings round trip for Linear, VoidTrack and cron', () => {
     assert.deepEqual(got, want, input);
     assert.ok(sameTrigger(parseTrigger(triggerSpec(got))!, got), triggerSpec(got));
   }
-  for (const bad of ['ENG', 'cron:61 * * * *:x', 'cron:0 5 * * 1:', 'voidtrack::x']) assert.equal(parseTrigger(bad), null, bad);
+  for (const bad of ['ENG', 'cron:61 * * * *:x', 'cron:0 5 * * 1:', 'voidtrack::x', 'voidtrack:VB@:x']) assert.equal(parseTrigger(bad), null, bad);
 });
 
 test('validateWorkflow checks schedules and tasks', () => {
@@ -536,4 +537,36 @@ test('a claude step that answers in JSON saves its usage on the step and the run
   ]);
   assert.deepEqual(run.usage, { input: 1800, output: 200, cached: 0, costUsd: 0.5, models: ['claude-haiku'] });
   assert.equal(run.steps[0]!.summary, 'brief written');
+});
+
+test('VoidTrack client names the workspace for teams that have one', async () => {
+  const seen: { key: string; workspace?: string }[] = [];
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    const headers = init?.headers as Record<string, string>;
+    seen.push({ key: `${init?.method ?? 'GET'} ${url.replace('https://web.voidtrack.app/api', '')}`, workspace: headers['x-voidtrack-workspace'] });
+    const body = url.includes('/v1/issues?') ? { issues: [issue('VB-7', ['vb-make'])] } : url.includes('/comments') ? { comments: [] } : { issue: issue('VB-7', ['vb-make']) };
+    return new Response(JSON.stringify(body), { status: 200 });
+  }) as typeof fetch;
+  const vt = createVoidTrack('vt_key', fetcher, { VB: 'ai-content-studio' });
+  const [card] = await vt.myCardsWithLabel('vb-make', 'VB');
+  await vt.card('vb-7');
+  await vt.comments('VB-7');
+  await vt.comment(card!, 'hi');
+  await vt.setLabels(card!, ['vs-make']);
+  await vt.moveTo(card!, 'Done');
+  assert.equal(seen.length, 6);
+  for (const s of seen) assert.equal(s.workspace, 'ai-content-studio', s.key);
+  seen.length = 0;
+  await vt.card('ORG-1');
+  await vt.myCardsWithLabel('vs-start', 'ORG');
+  await vt.viewer().catch(() => {});
+  for (const s of seen) assert.equal(s.workspace, undefined, s.key);
+});
+
+test('voidtrackWorkspaces maps team keys from VoidTrack triggers only', () => {
+  const map = voidtrackWorkspaces({
+    a: { triggers: [{ source: 'voidtrack', team: 'vb', label: 'x', workspace: 'ws' }, { source: 'voidtrack', team: 'ORG', label: 'y' }] },
+    b: { triggers: [{ source: 'linear', team: 'ENG', label: 'z' }, { source: 'cron', schedule: '0 5 * * *', task: 't' }] },
+  });
+  assert.deepEqual(map, { VB: 'ws' });
 });

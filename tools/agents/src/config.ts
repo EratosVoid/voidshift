@@ -78,6 +78,10 @@ export interface CardTrigger {
   source: Tracker;
   team: string;
   label: string;
+  // VoidTrack only: the workspace the team lives in (slug, name or id). Unset
+  // means the key's default workspace. Team keys must stay unique across the
+  // workspaces a runner watches, since a card id names only its team.
+  workspace?: string;
 }
 export interface CronTrigger {
   source: 'cron';
@@ -91,15 +95,28 @@ export type Trigger = CardTrigger | CronTrigger;
 export const isCardTrigger = (t: Trigger): t is CardTrigger => t.source !== 'cron';
 
 // The form `--trigger` takes: "ENG:vs-plan" (Linear), "voidtrack:ORG:vs-start",
+// "voidtrack:VB@my-workspace:vb-make" (a VoidTrack team in a named workspace),
 // or "cron:0 5 * * 1:Update the dependencies".
 export function triggerSpec(t: Trigger): string {
   if (t.source === 'cron') return `cron:${t.schedule}:${t.task}`;
-  return t.source === 'voidtrack' ? `voidtrack:${t.team}:${t.label}` : `${t.team}:${t.label}`;
+  if (t.source === 'voidtrack') return `voidtrack:${t.team}${t.workspace ? `@${t.workspace}` : ''}:${t.label}`;
+  return `${t.team}:${t.label}`;
 }
 
 export function describeTrigger(t: Trigger): string {
   if (t.source === 'cron') return `cron ${t.schedule}`;
-  return `${t.source === 'voidtrack' ? 'VoidTrack ' : ''}${t.team} + ${t.label}`;
+  return `${t.source === 'voidtrack' ? 'VoidTrack ' : ''}${t.team}${t.workspace ? ` (${t.workspace})` : ''} + ${t.label}`;
+}
+
+// VoidTrack team key to the workspace its triggers name, across every workflow.
+export function voidtrackWorkspaces(workflows: Record<string, Pick<Workflow, 'triggers'>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const w of Object.values(workflows)) {
+    for (const t of Array.isArray(w.triggers) ? w.triggers : []) {
+      if (t.source === 'voidtrack' && t.workspace) out[t.team.toUpperCase()] = t.workspace;
+    }
+  }
+  return out;
 }
 
 export interface Project {

@@ -1,4 +1,4 @@
-import type { Tracker as Kind } from './config.ts';
+import { readAgentsConfig, voidtrackWorkspaces, type Tracker as Kind } from './config.ts';
 import type { Card } from './linear.ts';
 import { createLinear } from './linear.ts';
 import { readSecret } from './secrets.ts';
@@ -31,7 +31,7 @@ export function trackersFor(configDir: string): Trackers {
     if (!t) {
       const key = readSecret(configDir, kind);
       if (!key) throw new Error(`No ${TRACKERS[kind].name} API key. Run vsf agents key${kind === 'linear' ? '' : ` --${kind}`}`);
-      t = kind === 'voidtrack' ? createVoidTrack(key) : createLinear(key);
+      t = kind === 'voidtrack' ? createVoidTrack(key, fetch, voidtrackWorkspaces(readAgentsConfig(configDir).workflows)) : createLinear(key);
       open.set(kind, t);
     }
     return t;
