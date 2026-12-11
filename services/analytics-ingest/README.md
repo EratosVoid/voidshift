@@ -53,7 +53,7 @@ decompressed first. Each event inside carries `user.email`, `session.id`,
 
 ## Before the team rollout
 
-- Tell the team prompts and agent commands are logged (see the handoff doc).
+- Tell the team that prompts and agent commands are logged, before anyone connects.
 - The token ships to every laptop and can only write. Rotate it by changing
   `INGEST_TOKEN` and the client files together.
 - Volume: one short session was about 50 KB. Plan retention (for example,

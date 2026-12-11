@@ -19,7 +19,8 @@ Connect this machine's Claude Code to our usage analytics. Do exactly this, noth
   "OTEL_LOG_USER_PROMPTS": "1",
   "OTEL_LOG_ASSISTANT_RESPONSES": "0",
   "OTEL_LOG_TOOL_DETAILS": "1",
-  "OTEL_METRICS_INCLUDE_REPOSITORY": "true"
+  "OTEL_METRICS_INCLUDE_REPOSITORY": "true",
+  "OTEL_RESOURCE_ATTRIBUTES": "team=tether"
 }
 ```
 

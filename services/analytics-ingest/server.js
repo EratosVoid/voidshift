@@ -19,6 +19,8 @@ if (!process.env.DATABASE_URL) {
 }
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
+// An idle connection dropped by Postgres (restart, maintenance) must not crash the service.
+pool.on('error', (err) => console.error(`[ingest] idle db connection lost: ${err.message}`));
 
 const SCHEMA = `
 create table if not exists otlp_raw (
@@ -64,9 +66,13 @@ function readBody(req) {
 }
 
 function decode(buf, encoding) {
-  if (encoding === 'gzip') return zlib.gunzipSync(buf);
-  if (encoding === 'deflate') return zlib.inflateSync(buf);
-  if (encoding === 'br') return zlib.brotliDecompressSync(buf);
+  try {
+    if (encoding === 'gzip') return zlib.gunzipSync(buf);
+    if (encoding === 'deflate') return zlib.inflateSync(buf);
+    if (encoding === 'br') return zlib.brotliDecompressSync(buf);
+  } catch {
+    throw Object.assign(new Error(`bad ${encoding} body`), { status: 400 });
+  }
   return buf;
 }
 
