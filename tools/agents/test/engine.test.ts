@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { engineArgs, errorTail, parseClaudeJson, runAgent } from '../src/engine.ts';
+import { engineArgs, errorTail, parseClaudeJson, runAgent, runCommand, stopAgents } from '../src/engine.ts';
 
 const base = { cwd: '/w', prompt: '', logFile: '/l', vault: '/Users/a/memory' };
 
@@ -138,4 +138,52 @@ test('a claude error with no stderr says why from its result', async () => {
 test('a codex step records only its model', async () => {
   assert.deepEqual((await fake('codex', 'done\n', 0, 'gpt-5')).r.usage, { model: 'gpt-5' });
   assert.equal((await fake('codex', 'done\n')).r.usage, undefined);
+});
+
+// A shell and a helper that both ignore SIGTERM; the helper's pid is written to a file.
+function stubborn(): { dir: string; pidFile: string; command: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'grp-'));
+  const pidFile = join(dir, 'pid');
+  return { dir, pidFile, command: `trap '' TERM; (trap '' TERM; exec sleep 300) & echo $! > ${pidFile}; sleep 300` };
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const waitFor = async (f: () => boolean) => {
+  for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50));
+};
+
+test('a timed out command stops its grandchildren too', async () => {
+  const { dir, pidFile, command } = stubborn();
+  try {
+    const r = await runCommand({ command, cwd: dir, logFile: join(dir, 'log'), timeoutMs: 500, graceMs: 300 });
+    assert.equal(r.ok, false);
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    await waitFor(() => !alive(pid));
+    assert.equal(alive(pid), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stopAgents kills the whole group', async () => {
+  const { dir, pidFile, command } = stubborn();
+  try {
+    const p = runCommand({ command, cwd: dir, logFile: join(dir, 'log') });
+    await waitFor(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '');
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    assert.equal(alive(pid), true);
+    await stopAgents();
+    await p;
+    await waitFor(() => !alive(pid));
+    assert.equal(alive(pid), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -14,6 +14,8 @@ export interface RunOptions {
   write: boolean;
   logFile: string;
   timeoutMs?: number;
+  // How long a timed out step gets to stop before its group is killed.
+  graceMs?: number;
   // Memory vault the agent may write notes into.
   vault?: string;
   // Claude settings from your profile, passed with --settings.
@@ -65,20 +67,64 @@ export function engineArgs(o: RunOptions, outFile: string): { cmd: string; args:
 
 // Agent processes running now, so a cancel can stop them.
 const children = new Set<ChildProcess>();
+// Process groups to signal. A group stays here after its leader exits, until
+// the step closes, since members can outlive the leader.
+const groups = new Set<number>();
+
+// Signals a child's whole process group (every step child leads its own).
+// ESRCH means it is already gone. Without a pid, only the child is signalled.
+export function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  killPgid(child.pid, signal, child);
+}
+
+function killPgid(pid: number | undefined, signal: NodeJS.Signals, child?: ChildProcess): void {
+  if (pid === undefined) {
+    child?.kill(signal);
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // already gone
+  }
+}
 
 // Registers a child process so stopAgents() can stop it.
 export function track(child: ChildProcess): void {
   children.add(child);
-  child.on('close', () => children.delete(child));
+  if (child.pid !== undefined) groups.add(child.pid);
+  child.on('close', () => untrack(child));
+}
+
+// Called when a step ends: nothing it started may linger.
+function untrack(child: ChildProcess): void {
+  children.delete(child);
+  killGroup(child, 'SIGKILL');
+  if (child.pid !== undefined) groups.delete(child.pid);
 }
 
 // Asks every running agent to stop and waits up to 2 seconds for them to go,
-// then kills the rest. The caller exits right after, so nothing may linger.
+// then kills every group. The caller exits right after, so nothing may linger.
 export async function stopAgents(): Promise<void> {
-  for (const c of children) c.kill('SIGTERM');
+  for (const g of groups) killPgid(g, 'SIGTERM');
   const deadline = Date.now() + 2000;
   while (children.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-  for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
+  for (const g of groups) killPgid(g, 'SIGKILL');
+}
+
+// On timeout, SIGTERM the group, then SIGKILL it after the grace period.
+// Returns a function that cancels both timers.
+function startTimeout(child: ChildProcess, timeoutMs: number, graceMs: number, onTimeout: () => void): () => void {
+  let grace: NodeJS.Timeout | undefined;
+  const timer = setTimeout(() => {
+    onTimeout();
+    killGroup(child, 'SIGTERM');
+    grace = setTimeout(() => killGroup(child, 'SIGKILL'), graceMs);
+  }, timeoutMs);
+  return () => {
+    clearTimeout(timer);
+    clearTimeout(grace);
+  };
 }
 
 // Why a failed agent process failed: the last lines it wrote to stderr.
@@ -141,7 +187,7 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
     // The runner recalls memory for the card itself; the recall hook would
     // match on the whole prompt, skill text included.
     const env = { ...process.env, VOIDSHIFT_RECALL: 'off' };
-    const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     track(child);
     // Claude's JSON comes at exit, so it is held and logged as text then.
     let stdout = '';
@@ -157,19 +203,16 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
     });
     const timeoutMs = o.timeoutMs ?? 45 * 60_000;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGTERM');
-    }, timeoutMs);
+    const stopTimer = startTimeout(child, timeoutMs, o.graceMs ?? 10_000, () => (timedOut = true));
     child.on('error', (err) => {
-      clearTimeout(timer);
-      children.delete(child);
+      stopTimer();
+      untrack(child);
       log.end(`\n${err.message}\n`);
       resolve({ ok: false, output: err.message, error: err.message });
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      children.delete(child);
+      stopTimer();
+      untrack(child);
       let output = stdout;
       let usage: Usage | undefined;
       let failure = '';
@@ -202,12 +245,12 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
 // Runs one command step in a shell in place of an agent. Resolves with what it
 // printed on stdout, which is also logged along with stderr; a command that
 // fails also says why in `error`.
-export function runCommand(o: { command: string; cwd: string; logFile: string; timeoutMs?: number; env?: Record<string, string> }): Promise<{ ok: boolean; output: string; error?: string }> {
+export function runCommand(o: { command: string; cwd: string; logFile: string; timeoutMs?: number; graceMs?: number; env?: Record<string, string> }): Promise<{ ok: boolean; output: string; error?: string }> {
   const log = createWriteStream(o.logFile, { flags: 'a' });
   log.write(`$ ${o.command}\n\n`);
 
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', o.command], { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('sh', ['-c', o.command], { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     track(child);
     let stdout = '';
     child.stdout.on('data', (d) => {
@@ -222,19 +265,16 @@ export function runCommand(o: { command: string; cwd: string; logFile: string; t
     });
     const timeoutMs = o.timeoutMs ?? 45 * 60_000;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGTERM');
-    }, timeoutMs);
+    const stopTimer = startTimeout(child, timeoutMs, o.graceMs ?? 10_000, () => (timedOut = true));
     child.on('error', (err) => {
-      clearTimeout(timer);
-      children.delete(child);
+      stopTimer();
+      untrack(child);
       log.end(`\n${err.message}\n`);
       resolve({ ok: false, output: err.message, error: err.message });
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      children.delete(child);
+      stopTimer();
+      untrack(child);
       const minutes = Math.round(timeoutMs / 60_000);
       const error = code === 0 ? undefined : timedOut ? `timed out after ${minutes} minute${minutes === 1 ? '' : 's'}` : errorTail(stderr) || `exit ${code}`;
       log.end(`\nexit ${code}\n`, () => resolve({ ok: code === 0, output: stdout, ...(error ? { error } : {}) }));

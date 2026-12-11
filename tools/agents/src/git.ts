@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { track } from './engine.ts';
+import { killGroup, track } from './engine.ts';
 
 export interface Out {
   ok: boolean;
@@ -101,8 +101,33 @@ export function ciReport(s: CheckSummary): string {
   return `CI failed:\n${lines.join('\n')}${pending}`;
 }
 
-// Waits for CI on the PR, then reads the final state once. Repos without CI
-// pass through as SKIP.
+// One read of `gh pr checks`.
+export interface CheckRead {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+// The verdict from the final CI reads. A read counts only if it parsed at
+// least one check row or says there are no checks; gh exits non-zero when a
+// check failed, so its exit status is not the signal.
+export function ciVerdict(reads: CheckRead[]): { verdict: 'SHIP' | 'FIX' | 'SKIP' | 'PENDING'; report: string } {
+  for (const r of reads) {
+    if (/no checks reported/i.test(`${r.stdout}\n${r.stderr}`)) return { verdict: 'SKIP', report: 'No CI checks on this repo.' };
+    const summary = summarizeChecks(r.stdout);
+    const rows = summary.failed.length + summary.pending.length + summary.passed;
+    if (!rows) continue;
+    if (summary.failed.length) return { verdict: 'FIX', report: ciReport(summary) };
+    if (summary.pending.length) return { verdict: 'PENDING', report: `CI did not finish in time. Still running: ${summary.pending.join(', ')}.` };
+    return { verdict: 'SHIP', report: `CI passed (${summary.passed} checks).` };
+  }
+  const last = reads[reads.length - 1];
+  const why = (last?.stderr ?? '').split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 200) || 'empty answer';
+  return { verdict: 'PENDING', report: `Could not read CI from GitHub: ${why}.` };
+}
+
+// Waits for CI on the PR, then reads the final state, up to 3 times. Repos
+// without CI pass through as SKIP.
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // True once GitHub shows `sha` as the head of the branch's pull request, so the
@@ -119,7 +144,7 @@ export async function waitForPrHead(worktree: string, branch: string, sha: strin
 
 // CI for the pull request's current head. Checks take a moment to register
 // after a push, so "no checks" only counts once they have had time to show up.
-export async function waitForChecks(worktree: string, branch: string, timeoutMs = 30 * 60_000, settleMs = 2 * 60_000): Promise<{ verdict: 'SHIP' | 'FIX' | 'SKIP' | 'PENDING'; report: string }> {
+export async function waitForChecks(worktree: string, branch: string, timeoutMs = 30 * 60_000, settleMs = 2 * 60_000, retryMs = 20_000): Promise<{ verdict: 'SHIP' | 'FIX' | 'SKIP' | 'PENDING'; report: string }> {
   const settled = Date.now() + settleMs;
   const noChecks = () => {
     const out = sh('gh', ['pr', 'checks', branch], worktree);
@@ -127,19 +152,25 @@ export async function waitForChecks(worktree: string, branch: string, timeoutMs 
   };
   while (Date.now() < settled && noChecks()) await sleep(15_000);
   return new Promise((resolve) => {
-    const child = spawn('gh', ['pr', 'checks', branch, '--watch', '--interval', '30'], { cwd: worktree, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('gh', ['pr', 'checks', branch, '--watch', '--interval', '30'], { cwd: worktree, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     track(child);
     let text = '';
     child.stdout.on('data', (d) => (text += d));
     child.stderr.on('data', (d) => (text += d));
-    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
-    child.on('close', () => {
+    const timer = setTimeout(() => {
+      killGroup(child, 'SIGTERM');
+      setTimeout(() => killGroup(child, 'SIGKILL'), 10_000).unref();
+    }, timeoutMs);
+    child.on('close', async () => {
       clearTimeout(timer);
       if (/no checks reported/i.test(text)) return resolve({ verdict: 'SKIP', report: 'No CI checks on this repo.' });
-      const summary = summarizeChecks(sh('gh', ['pr', 'checks', branch], worktree).stdout);
-      if (!summary.failed.length && !summary.pending.length) return resolve({ verdict: 'SHIP', report: `CI passed (${summary.passed} checks).` });
-      if (!summary.failed.length) return resolve({ verdict: 'PENDING', report: `CI did not finish in time. Still running: ${summary.pending.join(', ')}.` });
-      resolve({ verdict: 'FIX', report: ciReport(summary) });
+      const reads: CheckRead[] = [];
+      for (let i = 0; i < 3; i++) {
+        if (i) await sleep(retryMs);
+        reads.push(sh('gh', ['pr', 'checks', branch], worktree));
+        if (!ciVerdict(reads.slice(-1)).report.startsWith('Could not read CI')) break;
+      }
+      resolve(ciVerdict(reads.slice(-1)));
     });
   });
 }

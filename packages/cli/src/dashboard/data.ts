@@ -1,10 +1,9 @@
-// The dashboard's store. While the dashboard is open it polls every 2 seconds:
+// The dashboard data store. While running it polls every 2 seconds:
 // each added tool's `status --json` (and for agents also runs, workflows,
 // projects and homes), runs the doctor-style checks every 30 seconds, and asks
 // npm once for a newer vsf. Everything is read in-process with a capturing
-// ctx.log, so nothing ever prints to the real stdout while Ink is mounted.
+// ctx.log, so nothing prints to the real stdout.
 // A failing source becomes a string in `errors[source]`; it never throws.
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { execFile } from 'node:child_process';
 import { baseChecks, run } from '../checks.ts';
 import { configDir, context, readConfig } from '../config.ts';
@@ -12,8 +11,6 @@ import { locate } from '../loader.ts';
 import { findTool } from '../registry.ts';
 import type { Check, Tool, ToolContext } from '../tool.ts';
 import { CLI_PKG, cliVersion, isNewer } from '../version.ts';
-
-const h = React.createElement;
 
 export const POLL_MS = 2000;
 export const CHECKS_MS = 30_000;
@@ -479,31 +476,4 @@ export class Poller {
       this.checking = false;
     }
   }
-}
-
-// ---- React glue ----------------------------------------------------------
-
-export const DataContext = createContext<Data | null>(null);
-
-export function useData(): Data {
-  const data = useContext(DataContext);
-  if (!data) throw new Error('useData needs a DataProvider');
-  return data;
-}
-
-export function DataProvider(props: { poller?: Poller; children?: React.ReactNode }): React.ReactElement {
-  const ref = useRef<Poller | null>(null);
-  if (!ref.current) ref.current = props.poller ?? new Poller();
-  const poller = ref.current;
-  const [state, setState] = useState(poller.state);
-  useEffect(() => {
-    const off = poller.subscribe(() => setState(poller.state));
-    poller.start();
-    return () => {
-      off();
-      poller.stop();
-    };
-  }, [poller]);
-  const value: Data = { state, refresh: poller.refresh, refreshChecks: poller.refreshChecks, readConfig: poller.readToolConfig, help: poller.helpText };
-  return h(DataContext.Provider, { value }, props.children);
 }

@@ -10,6 +10,7 @@ import { TRACKERS, trackersFor, type Tracker, type Trackers } from './tracker.ts
 import type { Card } from './linear.ts';
 import { parseFrom, resolveName, stepNames } from './names.ts';
 import { isStatusLabel, stepStageLabels } from './workflow.ts';
+import { cleanNightly, planClean, removePlan } from './clean.ts';
 import { cancelCard, dispatch, gateReason, tick } from './runner.ts';
 import { notifyRun, notifyRunner, sendSummary, type RunEvent } from './notify.ts';
 import type { Check, ToolCommand, ToolContext } from './types.ts';
@@ -141,7 +142,7 @@ const USAGE: Record<string, string> = {
   runs: 'runs [CARD] [--limit N] [--jobs] [--json]   Past runs, newest first; --jobs lists scheduled runs only',
   show: 'show CARD [--json]   Steps, outcome and labels of the latest run',
   logs: 'logs [CARD] [--step N] [-f] [--lines N]   Runner log, or a card\'s step logs',
-  clean: 'clean [--older 14d] [--yes]   Remove old worktrees and run folders',
+  clean: 'clean [--older 14d] [--yes] [--nightly]   Remove old worktrees and run folders (--nightly: also merged or closed PRs, runs over 30d)',
 };
 
 // One usage line per command, in the order help lists them.
@@ -704,50 +705,22 @@ const logs = guard(async (args, ctx) => {
   return 0;
 });
 
-const git = (args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
-
-function removeWorktree(wt: string): void {
-  const common = git(['-C', wt, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
-  const repo = common.status === 0 ? common.stdout.trim().replace(/\/\.git\/?$/, '') : '';
-  if (repo && git(['-C', repo, 'worktree', 'remove', '--force', wt]).status === 0) return;
-  rmSync(wt, { recursive: true, force: true });
-  if (repo) git(['-C', repo, 'worktree', 'prune']);
-}
-
-const mtime = (path: string) => {
-  try {
-    return statSync(path).mtimeMs;
-  } catch {
+const clean = guard(async (args, ctx) => {
+  const p = parse('clean', args, { older: { type: 'string' }, yes: { type: 'boolean' }, nightly: { type: 'boolean' } }, ctx);
+  if (typeof p === 'number') return p;
+  if (p.values.nightly) {
+    cleanNightly(ctx.configDir, ctx.log);
     return 0;
   }
-};
-
-const clean = guard(async (args, ctx) => {
-  const p = parse('clean', args, { older: { type: 'string' }, yes: { type: 'boolean' } }, ctx);
-  if (typeof p === 'number') return p;
   const age = p.values.older ?? '14d';
   const ms = parseAge(age);
   if (ms === null) return usageError('clean', ctx, `${age} is not an age. Use a number of days or hours, like 14d or 36h.`);
-  const cutoff = Date.now() - ms;
-  const live = new Set(liveRuns(ctx.configDir).map((c) => c.card));
-  const wtRoot = join(agentsDir(ctx.configDir), 'worktrees');
-  const worktrees = (existsSync(wtRoot) ? readdirSync(wtRoot) : [])
-    .filter((card) => !live.has(card))
-    .filter((card) => {
-      const record = listRuns(ctx.configDir, card)[0]?.record;
-      const ended = record?.endedAt ? Date.parse(record.endedAt) : mtime(join(wtRoot, card));
-      return ended < cutoff;
-    })
-    .map((card) => join(wtRoot, card));
-  const old = listRuns(ctx.configDir).filter((e) => {
-    if (e.record?.outcome === 'running' && live.has(e.card)) return false;
-    return (e.record?.endedAt ? Date.parse(e.record.endedAt) : mtime(e.dir)) < cutoff;
-  });
-  if (!worktrees.length && !old.length) {
+  const plan = planClean(ctx.configDir, { worktreeMs: ms, runMs: ms });
+  if (!plan.worktrees.length && !plan.runs.length) {
     ctx.log(`Nothing older than ${age}.`);
     return 0;
   }
-  ctx.log(`Removes ${plural(worktrees.length, 'worktree')} and ${plural(old.length, 'run')} older than ${age}.`);
+  ctx.log(`Removes ${plural(plan.worktrees.length, 'worktree')} and ${plural(plan.runs.length, 'run')} older than ${age}.`);
   if (!p.values.yes) {
     if (!process.stdin.isTTY) {
       ctx.log('Not removing without a terminal to confirm. Pass --yes to go ahead.');
@@ -758,13 +731,8 @@ const clean = guard(async (args, ctx) => {
       return 0;
     }
   }
-  for (const wt of worktrees) removeWorktree(wt);
-  for (const e of old) {
-    rmSync(e.dir, { recursive: true, force: true });
-    const parent = join(e.dir, '..');
-    if (existsSync(parent) && !readdirSync(parent).length) rmSync(parent, { recursive: true, force: true });
-  }
-  ctx.log(`Removed ${plural(worktrees.length, 'worktree')} and ${plural(old.length, 'run')}.`);
+  const r = removePlan(ctx.configDir, plan);
+  ctx.log(`Removed ${plural(r.worktrees, 'worktree')} and ${plural(r.runs, 'run')}.`);
   return 0;
 });
 

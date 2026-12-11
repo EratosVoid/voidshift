@@ -87,7 +87,7 @@ vsf agents workflow add|edit|show|rename|move|rm
 vsf agents projects | project add|edit|show|rename|rm
 vsf agents workspace add|list|rm   # folders of repos, each with its own queue
 vsf agents homes | link DIR        # where the agents are installed
-vsf agents clean                   # old worktrees and run logs
+vsf agents clean [--nightly]       # old worktrees and run logs; the runner also runs --nightly after 03:00 daily (merged or closed PRs, worktrees idle 14d, runs over 30d)
 vsf agents validate [DIR]          # check the config and agent folders
 ```
 
