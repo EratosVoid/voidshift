@@ -25,6 +25,7 @@ import { runAgent, runCommand, stopAgents } from './engine.ts';
 import { commitsAhead, enforceCommitPolicy, defaultBranch, ensureDraftPr, ensureWorktree, headSha, markReady, push, removeWorktree, resetWorktree, waitForChecks, waitForPrHead } from './git.ts';
 import type { Card } from './linear.ts';
 import { noTracker, type Tracker, type Trackers } from './tracker.ts';
+import { maybeStartClean } from './clean.ts';
 import { recall, syncMemory, vaultPath } from './memory.ts';
 import type { RunEvent, RunKind } from './notify.ts';
 import { claudeSettingsFile, readRules, rulesSection } from './profile.ts';
@@ -919,6 +920,11 @@ export async function dispatch(rc: RunContext, over: Partial<DispatchDeps> = {})
     timer = setInterval(() => void readWindowNow(), WINDOW_MS);
     timer.unref();
     for (;;) {
+      try {
+        maybeStartClean(rc.configDir, rc.selfCommand);
+      } catch {
+        // tried again next pass
+      }
       // Runs whose process ended without an outcome are closed as failed.
       try {
         for (const card of closeStale(rc.configDir, liveRuns(rc.configDir))) rc.log(`${card} failed: the run stopped without finishing.`);
