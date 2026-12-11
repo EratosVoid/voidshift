@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { cancelCurrent, countRounds, isInterrupted, formatRunLine, jobSummaries, shownOutcome, parseAge, parsePlistArgs, pickCancel, scanRunnerErrors, trackerWarnings, workingLine, workspaceLines } from '../src/control.ts';
 import type { Tracker, Trackers } from '../src/tracker.ts';
 import { agentsDir, readAgentsConfig, writeAgentsConfig, type Workflow } from '../src/config.ts';
-import { lockPath, readWindow, workspaceLockPath, writeCurrent, writeWindow, writeWorkspace, type RunEntry } from '../src/state.ts';
+import { liveRuns, lockPath, readWindow, workspaceLockPath, writeCurrent, writeWindow, writeWorkspace, type RunEntry } from '../src/state.ts';
 import { controlCommands } from '../src/control.ts';
 import { windowLine } from '../src/usage.ts';
 import type { ToolContext } from '../src/types.ts';
@@ -293,15 +293,17 @@ test('the nightly clean is due after 03:00 once a day', () => {
   assert.deepEqual(started, [['clean', '--nightly'], ['clean', '--nightly']]);
 });
 
-test('cleanOld skips a live card and removes an old worktree', () => {
+test('cleanOld skips a live card and removes an old worktree', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vsf-clean-'));
   const wt = join(agentsDir(dir), 'worktrees');
   for (const card of ['ENG-1', 'ENG-2', 'ENG-3']) mkdirSync(join(wt, card), { recursive: true });
   const old = new Date(Date.now() - 40 * 86_400_000);
   for (const card of ['ENG-1', 'ENG-2']) utimesSync(join(wt, card), old, old);
   // A process whose command line looks like a run, so the card counts as live.
-  const proc = spawn('sh', ['-c', 'sleep 30', 'agents', 'tick']);
+  const proc = spawn('sh', ['-c', 'sleep 30; :', 'agents', 'tick']);
   writeWorkspace(dir, 'w', { pid: proc.pid!, card: 'ENG-1' } as never);
+  // The process shows up as a run only once its command line is visible.
+  for (let i = 0; i < 100 && !liveRuns(dir).some((c) => c.card === 'ENG-1'); i++) await new Promise((r) => setTimeout(r, 20));
   const r = cleanOld(dir, { worktreeMs: 14 * 86_400_000, runMs: 30 * 86_400_000, prDone: true, prOf: (d) => (d.endsWith('ENG-3') ? 'MERGED' : null) });
   assert.equal(r.worktrees, 2);
   assert.equal(existsSync(join(wt, 'ENG-1')), true);

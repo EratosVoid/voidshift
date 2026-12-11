@@ -855,6 +855,8 @@ export interface DispatchDeps {
   reload?: () => AgentsConfig;
   // Reads the 5 hour window into window.json; must not throw.
   window: () => Promise<unknown>;
+  // Starts the nightly clean in the background when it is due.
+  clean: () => void;
 }
 
 // The arguments that make a child tick run exactly this job.
@@ -868,6 +870,7 @@ const realDeps = (rc: RunContext): DispatchDeps => ({
   },
   waitMs: 60_000,
   window: () => refreshWindow(rc.configDir),
+  clean: () => void maybeStartClean(rc.configDir, rc.selfCommand),
 });
 
 // The background runner. The service starts a new pass only once the last one
@@ -921,7 +924,7 @@ export async function dispatch(rc: RunContext, over: Partial<DispatchDeps> = {})
     timer.unref();
     for (;;) {
       try {
-        maybeStartClean(rc.configDir, rc.selfCommand);
+        deps.clean();
       } catch {
         // tried again next pass
       }

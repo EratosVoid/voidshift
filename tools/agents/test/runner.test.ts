@@ -57,7 +57,7 @@ function fakeStarts(events: string[], hold = false) {
     else (child as unknown as { exit: () => void }).exit = exit;
     return child;
   };
-  return { start, children, waitMs: 60_000, window: async () => {} };
+  return { start, children, waitMs: 60_000, window: async () => {}, clean: () => {} };
 }
 
 // Two workspaces, wa and wb, with a project in each that claims a tracker project.
