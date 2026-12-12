@@ -1,4 +1,4 @@
-import { context, readConfig, writeConfig } from '../config.ts';
+import { context, interruptedTools, readConfig, setInterrupted, writeConfig } from '../config.ts';
 import { fetchTool, loadTool } from '../loader.ts';
 import { findTool, registry, unavailable, type ToolEntry } from '../registry.ts';
 import type { Tool, ToolContext } from '../tool.ts';
@@ -33,7 +33,7 @@ export async function installTool(entry: ToolEntry, ctx: ToolContext, say: (line
     return 1;
   }
   if (unavailable(entry)) {
-    say(`${entry.name} runs on macOS only.`);
+    say(`${entry.name} runs on macOS only, not on this machine.`);
     return 1;
   }
   if (!fetchTool(entry, ctx.configDir)) {
@@ -41,6 +41,8 @@ export async function installTool(entry: ToolEntry, ctx: ToolContext, say: (line
     return 1;
   }
   try {
+    if (interruptedTools().includes(entry.name)) ctx.log(`The last setup of ${entry.name} did not finish. Finishing it now.`);
+    setInterrupted(entry.name, true);
     await (await loadTool(entry, ctx.configDir)).install(ctx);
   } catch (err) {
     say(`${entry.name}: ${(err as Error).message}`);
@@ -48,6 +50,7 @@ export async function installTool(entry: ToolEntry, ctx: ToolContext, say: (line
   }
   const config = readConfig();
   if (!config.tools.includes(entry.name)) writeConfig({ ...config, tools: [...config.tools, entry.name] });
+  setInterrupted(entry.name, false);
   return 0;
 }
 
@@ -103,7 +106,11 @@ export async function runToolCommand(entry: ToolEntry, args: string[]): Promise<
   // Help never needs the tool to be added; it is fetched as needed.
   const asksHelp = sub === 'help' || sub === '--help' || sub === '-h' || (sub !== undefined && wantsHelp(rest));
   if (!asksHelp && !readConfig().tools.includes(entry.name)) {
-    console.error(`${entry.name} is not added. Run vsf add ${entry.name}`);
+    console.error(
+      interruptedTools().includes(entry.name)
+        ? `${entry.name} was only partly set up: its setup did not finish. Run vsf add ${entry.name} (or vsf setup) to finish it.`
+        : `${entry.name} is not added. Run vsf add ${entry.name}`,
+    );
     return 1;
   }
   const tool = await loadTool(entry, ctx.configDir);

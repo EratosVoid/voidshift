@@ -14,14 +14,14 @@ export interface ToolEntry {
 export const registry: ToolEntry[] = [
   {
     name: 'awake',
-    summary: 'Keep the Mac running on battery with the lid closed, with guardrails',
+    summary: 'Keep a Mac running on battery with the lid closed, with guardrails',
     pkg: '@voidlabs.gg/voidshift-awake',
     status: 'available',
     platforms: ['darwin'],
   },
   {
     name: 'agents',
-    summary: 'Agents for Claude Code and Codex that plan, build and QA Linear cards',
+    summary: 'Workflows that run in the background on your box: AI agents for Claude Code and Codex, or plain scripts, on cards or a schedule',
     pkg: '@voidlabs.gg/voidshift-agents',
     status: 'available',
   },
