@@ -1239,13 +1239,16 @@ const agents: Tool = {
     commits.signOff = await ui.confirm('Sign off agent commits (Signed-off-by, for repos that ask for a DCO)?', commits.signOff ?? false);
     config.commits = commits;
 
+    // Linear is optional: a VoidTrack or schedule-only setup never needs its key.
     const name = await currentLinearUser(ctx.configDir);
+    let useLinear = !!name;
     if (!name || !(await ui.confirm(`Keep using Linear as ${name}?`))) {
-      if (!(await setupKey(ui, ctx.configDir))) throw new Error('Linear is not connected. Run vsf setup agents to retry.');
+      useLinear = await ui.confirm('Do you use Linear? Say no if your cards live in VoidTrack or you only run schedules.', true);
+      if (useLinear && !(await setupKey(ui, ctx.configDir))) throw new Error('Linear is not connected. Run vsf setup agents to retry.');
     }
 
     await setupProjects(ui, config, ctx.log);
-    await setupWorkflows(ui, config, await linear(ctx.configDir).teams(), ctx.log);
+    await setupWorkflows(ui, config, useLinear ? await linear(ctx.configDir).teams() : [], ctx.log);
     writeAgentsConfig(ctx.configDir, config);
     if (trackersInUse(config).includes('voidtrack') && !readSecret(ctx.configDir, 'voidtrack')) {
       if (!(await setupKey(ui, ctx.configDir, 'voidtrack'))) ctx.log('VoidTrack is not connected yet. Run vsf agents key --voidtrack.');
