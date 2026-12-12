@@ -23,6 +23,9 @@ export interface RunOptions {
   // Where the runner runs. On Linux permissions are skipped and the runner's
   // own user account is the boundary.
   platform?: NodeJS.Platform;
+  // Continue this earlier session (Claude's session id; for Codex any value
+  // resumes the newest session of this folder) instead of starting a new one.
+  resume?: string;
 }
 
 // Tools a write step may use under `claude -p`. Anything else is denied,
@@ -36,6 +39,7 @@ export function engineArgs(o: RunOptions, outFile: string): { cmd: string; args:
   const skip = (o.platform ?? process.platform) === 'linux';
   if (o.engine === 'claude' && skip) {
     const args = ['-p', '--output-format', 'json', '--dangerously-skip-permissions'];
+    if (o.resume) args.push('--resume', o.resume);
     if (o.vault) args.push('--add-dir', o.vault);
     if (o.model) args.push('--model', o.model);
     if (o.settingsFile) args.push('--settings', o.settingsFile);
@@ -47,6 +51,7 @@ export function engineArgs(o: RunOptions, outFile: string): { cmd: string; args:
     const args = ['-p', '--output-format', 'json', '--allowedTools', [...(o.write ? CLAUDE_WRITE : CLAUDE_READ), ...vaultTools].join(',')];
     if (o.vault) args.push('--add-dir', o.vault);
     if (o.write) args.push('--permission-mode', 'acceptEdits');
+    if (o.resume) args.push('--resume', o.resume);
     if (o.model) args.push('--model', o.model);
     if (o.settingsFile) args.push('--settings', o.settingsFile);
     return { cmd: 'claude', args };
@@ -63,6 +68,19 @@ export function engineArgs(o: RunOptions, outFile: string): { cmd: string; args:
   if (o.model) args.push('-m', o.model);
   args.push('-');
   return { cmd: 'codex', args };
+}
+
+// Raised on Linux for every step process. When memory runs out the kernel
+// kills the process it scores worst, so an agent step (and the builds and test
+// runs it starts, which inherit this) goes before the runner that supervises it.
+// Raising the score needs no privilege.
+export const STEP_OOM_SCORE = 500;
+
+// The command to start for a step. On Linux it first raises the step's OOM
+// score, then becomes the real command, so the pid and process group are the same.
+export function guardStep(cmd: string, args: string[], platform: NodeJS.Platform = process.platform): { cmd: string; args: string[] } {
+  if (platform !== 'linux') return { cmd, args };
+  return { cmd: 'sh', args: ['-c', `{ echo ${STEP_OOM_SCORE} > /proc/self/oom_score_adj; } 2>/dev/null; exec "$@"`, 'sh', cmd, ...args] };
 }
 
 // Agent processes running now, so a cancel can stop them.
@@ -143,7 +161,13 @@ export interface ClaudeResult {
   text: string;
   isError: boolean;
   usage: Usage;
+  // The session this answer belongs to, so a later call can resume it.
+  sessionId?: string;
 }
+
+// A process that was killed rather than finishing: no exit code, or the code a
+// shell gives SIGTERM or SIGKILL. A timeout is not this; the step ran too long.
+export const killedBySignal = (code: number | null): boolean => code === null || code === 143 || code === 137;
 
 // Claude's JSON answer: its final text, and the tokens and cost it spent.
 // Null when the output is not that JSON, so it is taken as plain text.
@@ -170,13 +194,24 @@ export function parseClaudeJson(stdout: string): ClaudeResult | null {
     usage.cached = num(j.usage.cache_read_input_tokens) + num(j.usage.cache_creation_input_tokens);
   }
   if (typeof j.total_cost_usd === 'number') usage.costUsd = j.total_cost_usd;
-  return { text: j.result, isError: j.is_error === true, usage };
+  return { text: j.result, isError: j.is_error === true, usage, ...(typeof j.session_id === 'string' && j.session_id ? { sessionId: j.session_id } : {}) };
 }
 
 // Runs one agent step with the prompt on stdin. Resolves with the agent's
 // final text; what it prints also goes to the log file, Claude's answer as
 // its text and a usage line. A process that fails also says why in `error`.
-export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; error?: string; usage?: Usage }> {
+export interface AgentResult {
+  ok: boolean;
+  output: string;
+  error?: string;
+  usage?: Usage;
+  // Claude's session id, to resume it.
+  sessionId?: string;
+  // The process was killed (a stop, a restart, the OOM killer), not failed.
+  interrupted?: boolean;
+}
+
+export function runAgent(o: RunOptions): Promise<AgentResult> {
   const dir = mkdtempSync(join(tmpdir(), 'voidshift-run-'));
   const outFile = join(dir, 'last.txt');
   const { cmd, args } = engineArgs(o, outFile);
@@ -187,7 +222,8 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
     // The runner recalls memory for the card itself; the recall hook would
     // match on the whole prompt, skill text included.
     const env = { ...process.env, VOIDSHIFT_RECALL: 'off' };
-    const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const guarded = guardStep(cmd, args);
+    const child = spawn(guarded.cmd, guarded.args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     track(child);
     // Claude's JSON comes at exit, so it is held and logged as text then.
     let stdout = '';
@@ -216,10 +252,12 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
       let output = stdout;
       let usage: Usage | undefined;
       let failure = '';
+      let sessionId: string | undefined;
       if (o.engine === 'claude') {
         const parsed = parseClaudeJson(stdout);
         if (parsed) {
           output = parsed.text;
+          sessionId = parsed.sessionId;
           if (Object.keys(parsed.usage).length) usage = parsed.usage;
           if (parsed.isError) failure = parsed.text;
           log.write(`${output}\n\nusage: ${[usageText(usage), usage?.model].filter(Boolean).join(', ') || 'none reported'}\n`);
@@ -236,7 +274,8 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
       const minutes = Math.round(timeoutMs / 60_000);
       const error = code === 0 ? undefined : timedOut ? `timed out after ${minutes} minute${minutes === 1 ? '' : 's'}` : errorTail(stderr) || errorTail(failure) || `exit ${code}`;
       // Settled once the log is written, so the step's log is whole when read.
-      log.end(`\nexit ${code}\n`, () => resolve({ ok: code === 0, output, ...(error ? { error } : {}), ...(usage ? { usage } : {}) }));
+      const interrupted = code !== 0 && !timedOut && killedBySignal(code);
+      log.end(`\nexit ${code}\n`, () => resolve({ ok: code === 0, output, ...(error ? { error } : {}), ...(usage ? { usage } : {}), ...(sessionId ? { sessionId } : {}), ...(interrupted ? { interrupted } : {}) }));
     });
     child.stdin.end(o.prompt);
   });
@@ -245,12 +284,13 @@ export function runAgent(o: RunOptions): Promise<{ ok: boolean; output: string; 
 // Runs one command step in a shell in place of an agent. Resolves with what it
 // printed on stdout, which is also logged along with stderr; a command that
 // fails also says why in `error`.
-export function runCommand(o: { command: string; cwd: string; logFile: string; timeoutMs?: number; graceMs?: number; env?: Record<string, string> }): Promise<{ ok: boolean; output: string; error?: string }> {
+export function runCommand(o: { command: string; cwd: string; logFile: string; timeoutMs?: number; graceMs?: number; env?: Record<string, string> }): Promise<{ ok: boolean; output: string; error?: string; interrupted?: boolean }> {
   const log = createWriteStream(o.logFile, { flags: 'a' });
   log.write(`$ ${o.command}\n\n`);
 
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', o.command], { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const guarded = guardStep('sh', ['-c', o.command]);
+    const child = spawn(guarded.cmd, guarded.args, { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     track(child);
     let stdout = '';
     child.stdout.on('data', (d) => {
@@ -277,7 +317,8 @@ export function runCommand(o: { command: string; cwd: string; logFile: string; t
       untrack(child);
       const minutes = Math.round(timeoutMs / 60_000);
       const error = code === 0 ? undefined : timedOut ? `timed out after ${minutes} minute${minutes === 1 ? '' : 's'}` : errorTail(stderr) || `exit ${code}`;
-      log.end(`\nexit ${code}\n`, () => resolve({ ok: code === 0, output: stdout, ...(error ? { error } : {}) }));
+      const interrupted = code !== 0 && !timedOut && killedBySignal(code);
+      log.end(`\nexit ${code}\n`, () => resolve({ ok: code === 0, output: stdout, ...(error ? { error } : {}), ...(interrupted ? { interrupted } : {}) }));
     });
   });
 }

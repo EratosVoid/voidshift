@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -43,4 +43,21 @@ test('config edit refuses without a terminal', () => {
 
 test('config usage documents the -- form', () => {
   assert.match(vsf('config', '--help').stdout, /KEY -- -5/);
+});
+
+test('help describes a box, not a Mac, outside awake', () => {
+  const out = vsf('help').stdout;
+  assert.match(out, /Check this box is ready/);
+  assert.doesNotMatch(out.replace(/^ *awake .*$/m, ''), /\bMac\b|Void dev/);
+  assert.match(vsf('help', 'doctor').stdout, /Check this box is ready/);
+});
+
+test('a setup that did not finish is named when its tool is used', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vsf-interrupted-'));
+  writeFileSync(join(dir, 'interrupted.json'), '["memory"]\n');
+  const r = spawnSync(process.execPath, [main, 'memory', 'status'], { encoding: 'utf8', env: { ...process.env, VOIDSHIFT_HOME: dir } });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /memory was only partly set up.*vsf add memory/);
+  const plain = spawnSync(process.execPath, [main, 'agents', 'status'], { encoding: 'utf8', env: { ...process.env, VOIDSHIFT_HOME: dir } });
+  assert.equal(plain.stderr.trim(), 'agents is not added. Run vsf add agents');
 });

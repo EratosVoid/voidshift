@@ -26,6 +26,8 @@ test('dev result', () => {
   assert.deepEqual(parseDevResult('did it\nRESULT: DONE'), { status: 'done' });
   assert.deepEqual(parseDevResult('RESULT: BLOCKED needs a product call'), { status: 'blocked', reason: 'needs a product call' });
   assert.equal(parseDevResult('no result line').status, 'blocked');
+  // The same words serve a Plan step, so they name no step.
+  assert.deepEqual(parseDevResult('no result line'), { status: 'blocked', reason: 'the agent ended without a RESULT line' });
 });
 
 test('qa passes unless something says FIX', () => {

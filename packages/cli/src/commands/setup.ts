@@ -1,6 +1,6 @@
 import * as p from '@clack/prompts';
 import { baseChecks, run } from '../checks.ts';
-import { context, readConfig, writeConfig } from '../config.ts';
+import { context, interruptedTools, readConfig, setInterrupted, writeConfig } from '../config.ts';
 import { fetchTool, loadTool } from '../loader.ts';
 import { findTool, registry, unavailable, type ToolEntry } from '../registry.ts';
 import type { ToolContext } from '../tool.ts';
@@ -16,9 +16,12 @@ async function installTool(entry: ToolEntry, ctx: ToolContext): Promise<boolean>
     return false;
   }
   try {
+    if (interruptedTools().includes(entry.name)) p.log.info(`The last setup of ${entry.name} did not finish. Finishing it now.`);
+    setInterrupted(entry.name, true);
     await (await loadTool(entry, ctx.configDir)).install(ctx);
     const tools = readConfig().tools;
     if (!tools.includes(entry.name)) writeConfig({ ...readConfig(), tools: [...tools, entry.name] });
+    setInterrupted(entry.name, false);
     return true;
   } catch (err) {
     if (err instanceof Cancelled) throw err;
@@ -91,7 +94,7 @@ export async function setup(defaults = false): Promise<number> {
             hint: unavailable(t) ? `${t.summary} (${unavailable(t)})` : t.summary,
             disabled: !!unavailable(t),
           })),
-          initialValues: config.tools.filter((n) => available.includes(n)),
+          initialValues: [...new Set([...config.tools, ...interruptedTools()])].filter((n) => available.includes(n)),
           required: false,
         });
     if (p.isCancel(picked)) throw (p.cancel('Setup cancelled. Nothing was changed.'), new Cancelled());

@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentsDir } from './config.ts';
+import { withRepoLock } from './git.ts';
 import { listRuns, liveRuns } from './state.ts';
 
 const DAY = 86_400_000;
@@ -18,9 +19,18 @@ const mtime = (path: string) => {
 export function removeWorktree(wt: string): void {
   const common = git(['-C', wt, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
   const repo = common.status === 0 ? common.stdout.trim().replace(/\/\.git\/?$/, '') : '';
-  if (repo && git(['-C', repo, 'worktree', 'remove', '--force', wt]).status === 0) return;
+  // The repo may be shared with a run that is fetching or adding worktrees.
+  const locked = <T>(fn: () => T): T => {
+    if (!repo) return fn();
+    try {
+      return withRepoLock(repo, fn);
+    } catch {
+      return fn();
+    }
+  };
+  if (repo && locked(() => git(['-C', repo, 'worktree', 'remove', '--force', wt]).status === 0)) return;
   rmSync(wt, { recursive: true, force: true });
-  if (repo) git(['-C', repo, 'worktree', 'prune']);
+  if (repo) locked(() => git(['-C', repo, 'worktree', 'prune']));
 }
 
 // The state of the pull request a worktree's branch has, or null when gh cannot say.

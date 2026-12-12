@@ -21,7 +21,7 @@ import {
 } from './workflow.ts';
 import { DEFAULTS, agentsDir, hasWork, isCardTrigger, resolveProject, resolveStep, stepId, stepIdLabel, workspaceContext, workspaceOf, type AgentsConfig, type ResolvedStep, type Workflow, type Project, type Trigger } from './config.ts';
 import { lastDue, parseCron } from './cron.ts';
-import { runAgent, runCommand, stopAgents } from './engine.ts';
+import { runAgent, runCommand, stopAgents, type AgentResult } from './engine.ts';
 import { commitsAhead, enforceCommitPolicy, defaultBranch, ensureDraftPr, ensureWorktree, headSha, markReady, push, removeWorktree, resetWorktree, waitForChecks, waitForPrHead } from './git.ts';
 import type { Card } from './linear.ts';
 import { noTracker, type Tracker, type Trackers } from './tracker.ts';
@@ -29,14 +29,16 @@ import { maybeStartClean } from './clean.ts';
 import { recall, syncMemory, vaultPath } from './memory.ts';
 import type { RunEvent, RunKind } from './notify.ts';
 import { claudeSettingsFile, readRules, rulesSection } from './profile.ts';
-import { acquireWorkspace, addUsage, formatDuration, usageText, clearCurrent, closeStale, heldByOther, isPaused, liveRuns, queueHandoffs, readCurrent, readHandoffs, readPending, readWindow, releaseWorkspace, takeHandoff, writeHandoffs, type Handoff, writeCurrent, writePending, writeRun, writeWorkspace, readCronState, writeCronState, type Current, type Pending, type RunRecord, type StepRecord, type Usage } from './state.ts';
+import { STOPPED_REASON, acquireWorkspace, addUsage, lastSeen, listRuns, ownerCancelFile, formatDuration, usageText, clearCurrent, closeStale, heldByOther, isPaused, liveRuns, queueHandoffs, readCurrent, readHandoffs, readPending, readWindow, releaseWorkspace, takeHandoff, writeHandoffs, type Handoff, writeCurrent, writePending, writeRun, writeWorkspace, readCronState, writeCronState, type Current, type Pending, type RunRecord, type StepRecord, type Usage } from './state.ts';
 import { WINDOW_MS, clock, refreshWindow, windowHold, windowStale } from './usage.ts';
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
+type ParkKind = 'parked' | 'failed' | 'interrupted';
+
 class Park extends Error {
-  readonly kind: 'parked' | 'failed';
-  constructor(message: string, kind: 'parked' | 'failed' = 'parked') {
+  readonly kind: ParkKind;
+  constructor(message: string, kind: ParkKind = 'parked') {
     super(message);
     this.kind = kind;
   }
@@ -79,6 +81,22 @@ run should know (how to run the tests, something broken on the base branch, a
 trap in this code), save it there as a note: follow \`${vault}/CONVENTIONS.md\`
 and add the note's line to \`${vault}/INDEX.md\`. Update a note in place
 rather than adding a second one. Skip it when nothing durable came up.`;
+
+// The question for an agent that finished without a RESULT line.
+const RESULT_ASK = `Your last message did not end with a RESULT line. Do not redo or change anything. If the work for this step is finished, answer with a short summary and end with \`RESULT: DONE\`. If you could not finish, end with \`RESULT: BLOCKED\` and the reason.`;
+
+export const hasResultLine = (output: string): boolean => /^\s*RESULT:\s*(DONE|BLOCKED)\b/im.test(output);
+
+// Two steps' usage added up: the second call of a step that was asked again.
+function sumUsage(a: Usage, b: Usage): Usage {
+  const sum = (x?: number, y?: number) => (x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0));
+  const out: Usage = { ...(a.model ?? b.model ? { model: a.model ?? b.model } : {}) };
+  for (const k of ['input', 'output', 'cached', 'costUsd'] as const) {
+    const v = sum(a[k], b[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
 
 // First three non-empty lines of what an agent reported, for run.json.
 export function summarize(output: string): string {
@@ -125,6 +143,12 @@ export function stepComment(s: StepReport): string {
 
 // The run in progress, so a cancel signal can mark it.
 let active: { record: RunRecord; runDir: string } | null = null;
+// Set the moment this process is told to stop: by the owner (cancel, stop), or
+// by the runner going away (restart, update, shutdown). Whatever ends the run
+// after that is the stop's doing, not a failure of the work.
+let stopRequest: 'owner' | 'stop' | null = null;
+
+export const INTERRUPTED_REASON = 'The runner stopped before this run finished (a restart, an update or a shutdown).';
 
 const isVerdict = (d: ResolvedStep) => d.output === 'verdict';
 const isProducer = (d: ResolvedStep) => d.output === 'plan' || d.output === 'commits';
@@ -137,7 +161,7 @@ const stageOf = (d: ResolvedStep, custom: ReadonlySet<string>) =>
 // run of consecutive checks) sends its findings back to the nearest earlier
 // step that produces something, Plan or Dev, and the workflow continues from
 // there, until everything passes or the loop cap parks the card.
-export async function runCard(card: Card, trigger: Trigger, workflowName: string, workflow: Workflow, project: Project, rc: RunContext, opts: { from?: string } = {}): Promise<'verified' | 'done' | 'changes' | 'parked' | 'failed'> {
+export async function runCard(card: Card, trigger: Trigger, workflowName: string, workflow: Workflow, project: Project, rc: RunContext, opts: { from?: string } = {}): Promise<'verified' | 'done' | 'changes' | 'parked' | 'failed' | 'interrupted' | 'cancelled'> {
   const { config, log } = rc;
   // A scheduled run has no card, so it has nothing to write back to.
   const linear: Tracker = isCardTrigger(trigger) ? rc.trackers(trigger.source) : noTracker;
@@ -156,6 +180,7 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
   const workspace = workspaceOf(project);
   const record: RunRecord = { card: card.identifier, title: card.title, url: card.url || undefined, workflow: workflowName, trigger: label || (trigger.source === 'cron' ? trigger.schedule : ''), source: trigger.source, steps: [], outcome: 'running', workspace, startedAt };
   active = { record, runDir };
+  stopRequest = null;
   const save = () => writeRun(runDir, record);
   save();
   let loops = 0;
@@ -177,7 +202,7 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
     if (logFile) rec.log = basename(logFile);
     save();
   };
-  const done = <T extends 'verified' | 'done' | 'changes' | 'parked' | 'failed'>(outcome: T, reason?: string): T => {
+  const done = <T extends 'verified' | 'done' | 'changes' | 'parked' | 'failed' | 'interrupted' | 'cancelled'>(outcome: T, reason?: string): T => {
     record.outcome = outcome;
     if (reason) record.reason = reason;
     record.endedAt = new Date().toISOString();
@@ -228,7 +253,14 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
     }
   };
 
-  async function park(reason: string, kind: 'parked' | 'failed' = 'parked'): Promise<'parked' | 'failed'> {
+  async function park(reason: string, kind: ParkKind = 'parked'): Promise<'parked' | 'failed' | 'interrupted' | 'cancelled'> {
+    // Cut off by a stop or a killed process: nothing is written to the card. The
+    // dispatcher queues the card again once; an owner's cancel stays cancelled.
+    if (kind === 'interrupted' || stopRequest) {
+      const owner = stopRequest === 'owner';
+      say(`${owner ? 'cancelled' : 'interrupted'}: ${reason}`);
+      return done(owner ? 'cancelled' : 'interrupted', owner ? undefined : reason);
+    }
     say(`${kind === 'failed' ? 'failed' : 'parked'}: ${reason}`);
     // The outcome is on disk before any tracker call, so a hung or failed write never loses it.
     const outcome = done(kind, reason);
@@ -254,7 +286,7 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
   // Set once a worktree exists, so a scheduled run can remove it at the end.
   let worktreeMade = '';
   try {
-    if (!existsSync(join(project.path, '.git'))) throw new Park(`The project folder ${project.path} is not a git repository on this Mac.`);
+    if (!existsSync(join(project.path, '.git'))) throw new Park(`The project folder ${project.path} is not a git repository on this machine.`);
     const steps = workflow.steps.map((s) => resolveStep(s, config, config.folders?.[workflowName]));
     const from = opts.from ? steps.findIndex((d) => d.id === opts.from) : 0;
     if (from < 0) throw new Park(`Workflow ${workflowName} has no ${stepIdLabel(opts.from!)} step.`);
@@ -298,22 +330,45 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
     // Every agent step goes through here. A read step's stray edits are thrown
     // away, so a later Dev step never commits them, and an agent process that
     // fails ends the run as failed with its own error.
-    async function agent(def: ResolvedStep, rec: StepRecord, log: string, prompt: string) {
-      const r: { ok: boolean; output: string; error?: string; usage?: Usage } = def.command
+    async function agent(def: ResolvedStep, rec: StepRecord, log: string, prompt: string, resume?: string) {
+      const r: AgentResult = def.command
         ? await runCommand({ command: def.command, cwd: worktree, logFile: log, timeoutMs: def.timeoutMs, env: { VSF_CARD: card.identifier, VSF_RUN_DIR: runDir, VSF_WORKFLOW: workflowName } })
-        : await runAgent({ engine: def.engine, model: def.model, cwd: worktree, vault, settingsFile, write: def.write, logFile: log, timeoutMs: def.timeoutMs, platform: rc.platform, prompt });
-      // Saved with the step's end, failed or not.
+        : await runAgent({ engine: def.engine, model: def.model, cwd: worktree, vault, settingsFile, write: def.write, logFile: log, timeoutMs: def.timeoutMs, platform: rc.platform, prompt, resume });
+      // Saved with the step's end, failed or not. A second call of the same step adds to it.
       if (r.usage) {
-        rec.usage = r.usage;
+        rec.usage = rec.usage ? sumUsage(rec.usage, r.usage) : r.usage;
         record.usage = addUsage(record.usage, r.usage);
       }
       if (!def.command && (!def.write || def.builtin === 'vs-qa')) resetWorktree(worktree);
       if (!r.ok) {
-        end(rec, 'failed', r.output, log, !!def.command);
+        // Killed by a signal, or by a stop that is going on: cut off, not failed.
+        const cut = !!(r.interrupted || stopRequest);
+        // The question after a missing RESULT line failing leaves the first answer standing.
+        if (resume && !cut) throw new Park(`The ${def.label} step failed when asked for its RESULT line: ${r.error}`, 'failed');
+        end(rec, cut ? 'stopped' : 'failed', r.output, log, !!def.command);
+        if (cut) throw new Park(`The ${def.label} step was cut off before it finished (${r.error}). Log: ${basename(log)}`, 'interrupted');
         await reportStep(def, rec, r);
         throw new Park(`The ${def.label} step failed: ${r.error}. Log: ${basename(log)}`, 'failed');
       }
       return r;
+    }
+
+    // A Plan or Dev answer must end with a RESULT line. When it does not, the
+    // agent is asked once more in the same session, since it often did finish
+    // and only forgot to say so. No session to resume: the answer stands.
+    async function withResult(def: ResolvedStep, rec: StepRecord, log: string, prompt: string): Promise<AgentResult> {
+      const first = await agent(def, rec, log, prompt);
+      if (def.command || hasResultLine(first.output) || !first.sessionId || def.engine === 'codex') return first;
+      say(`${def.label} ended without a RESULT line, asking for it`);
+      let again: AgentResult;
+      try {
+        again = await agent(def, rec, log, RESULT_ASK, first.sessionId);
+      } catch (err) {
+        // A stop still ends the run; any other failure of the question leaves the first answer to be judged as it is.
+        if (err instanceof Park && err.kind === 'interrupted') throw err;
+        return first;
+      }
+      return { ...first, output: `${first.output}\n\n${again.output}`, usage: again.usage ?? first.usage };
     }
 
     // Cards a finished step names with HANDOFF lines go to the workflow it hands to.
@@ -414,7 +469,7 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
         await stage(stageOf(def, custom), runs.plan + 1);
         const rec = begin(def);
         const log = logFile(def.builtin ? 'plan' : def.id);
-        const r = await agent(def, rec, log, buildPrompt({ skill: def.prompt(), card, plan: plan ?? '(none yet, you are writing it)', base, round: runs.plan + 1, findings: findings.get(i), extra: [known, UNATTENDED].filter(Boolean).join('\n\n') }));
+        const r = await withResult(def, rec, log, buildPrompt({ skill: def.prompt(), card, plan: plan ?? '(none yet, you are writing it)', base, round: runs.plan + 1, findings: findings.get(i), extra: [known, UNATTENDED].filter(Boolean).join('\n\n') }));
         const result = parseDevResult(r.output);
         end(rec, result.status === 'blocked' ? 'blocked' : 'done', r.output, log);
         await reportStep(def, rec, r);
@@ -436,7 +491,7 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
         const rec = begin(def);
         const log = logFile(def.builtin ? 'dev' : def.id);
         const before = headSha(worktree);
-        const dev = await agent(def, rec, log, buildPrompt({ skill: def.prompt(), card, plan: planText(), base, round: runs.dev + 1, findings: findings.get(i), extra: [known, UNATTENDED].filter(Boolean).join('\n\n') }));
+        const dev = await withResult(def, rec, log, buildPrompt({ skill: def.prompt(), card, plan: planText(), base, round: runs.dev + 1, findings: findings.get(i), extra: [known, UNATTENDED].filter(Boolean).join('\n\n') }));
         const result = parseDevResult(dev.output);
         end(rec, result.status === 'blocked' ? 'blocked' : 'done', dev.output, log);
         await reportStep(def, rec, dev);
@@ -734,6 +789,56 @@ function queueCancel(configDir: string, cardId: string, comment: string, source:
   }
 }
 
+// How soon after a first cut-off a second one still counts as the same trouble.
+const REQUEUE_WINDOW_MS = 6 * 60 * 60_000;
+
+// Puts cards whose latest run was cut off (a restart, an update, a killed step)
+// back in the queue, once. A card whose requeued run is cut off again is
+// failed instead, so a run that keeps getting killed ends up asking the owner.
+// A card the owner has since moved on (no status or trigger label left) stays
+// as it is. A tracker that cannot be reached is tried again on the next pass.
+export async function requeueInterrupted(rc: Pick<RunContext, 'configDir' | 'config' | 'trackers' | 'log'>, now = Date.now()): Promise<string[]> {
+  const queued: string[] = [];
+  const custom = stepStageLabels(rc.config.workflows);
+  const seen = new Set<string>();
+  for (const e of listRuns(rc.configDir)) {
+    const r = e.record;
+    if (!r || r.source === 'cron' || seen.has(e.card)) continue;
+    seen.add(e.card);
+    if (r.outcome !== 'interrupted' || r.requeuedAt) continue;
+    const before = listRuns(rc.configDir, e.card)[1]?.record;
+    if (before?.outcome === 'interrupted' && before.requeuedAt && now - Date.parse(lastSeen(before)) < REQUEUE_WINDOW_MS) {
+      writeRun(e.dir, { ...r, outcome: 'failed', reason: `${(r.reason ?? STOPPED_REASON).replace(/\.?$/, '.')} It was cut off twice, so it is not queued again.` });
+      rc.log(`${e.card} was cut off twice, so it is not queued again.`);
+      // The card must not stay on a working label: park it on the tracker too,
+      // through the pending writes so an unreachable tracker is tried again.
+      try {
+        const comment = `**Parked:** ${(r.reason ?? STOPPED_REASON).replace(/\.?$/, '.')} It was cut off twice, so it is not queued again.\n\nAdd \`${r.trigger}\` again to retry.`;
+        const labelsOn = rc.config.workflows[r.workflow]?.writeBack?.labels !== false;
+        writePending(rc.configDir, [...readPending(rc.configDir), { card: e.card, comment, drop: [r.trigger], add: labelsOn ? [LABELS.parked] : [], dropStatus: labelsOn, source: r.source ?? 'linear' }]);
+      } catch {
+        // the run is already failed on disk; only the card's label is left as it was
+      }
+      continue;
+    }
+    try {
+      const source = r.source ?? 'linear';
+      const tracker = rc.trackers(source);
+      const card = await tracker.card(e.card);
+      // Only a card still as the run left it: in a stage, parked, or waiting on its trigger.
+      if (card.labels.some((l) => isStatusLabel(l, custom)) && !card.labels.includes(r.trigger)) {
+        await tracker.setLabels(card, withLabels(card, (l) => isStatusLabel(l, custom), [r.trigger]));
+        rc.log(`${e.card} was cut off, so it is queued again.`);
+        queued.push(e.card);
+      } else if (!card.labels.includes(r.trigger)) rc.log(`${e.card} was cut off, but its labels changed since, so it is left alone.`);
+      writeRun(e.dir, { ...r, requeuedAt: new Date(now).toISOString() });
+    } catch (err) {
+      rc.log(`Could not queue ${e.card} again (${(err as Error).message}). Trying again next minute.`);
+    }
+  }
+  return queued;
+}
+
 // The card runs that take a slot under the cap. A lock with no card is a
 // check, not a run.
 const cardRuns = (configDir: string): Current[] => liveRuns(configDir).filter((c) => c.card && c.pid !== process.pid);
@@ -759,24 +864,30 @@ export async function tick(rc: RunContext, only?: string, opts: { workflow?: str
   // A stop (Ctrl+C, the dispatcher, launchd, shutdown) ends the agents, marks
   // the run, and takes the working label off the card so it is never left stuck.
   // The dispatcher and the service can both signal, so a second one is ignored.
-  let stopping = false;
-  const onSignal = async () => {
-    if (stopping) return;
-    stopping = true;
+  let handling: Promise<void> | undefined;
+  const onSignal = () => (handling ??= handleStop());
+  const handleStop = async () => {
+    // The run may end by itself while the agents stop, so take what is needed now.
+    const cur = active;
+    const owner = !!cur && existsSync(ownerCancelFile(cur.runDir));
+    stopRequest = owner ? 'owner' : 'stop';
     await stopAgents();
-    const running = active && active.record.outcome === 'running' ? active : null;
-    if (active) {
-      active.record.outcome = 'cancelled';
-      active.record.endedAt = new Date().toISOString();
+    // The owner cancelling ends the run as cancelled. Anything else (a restart,
+    // an update, a shutdown) cuts it off: it is recorded as interrupted and the
+    // dispatcher queues the card again once.
+    if (cur && cur.record.outcome === 'running') {
+      cur.record.outcome = owner ? 'cancelled' : 'interrupted';
+      if (!owner) cur.record.reason = INTERRUPTED_REASON;
+      cur.record.endedAt = new Date().toISOString();
       try {
-        writeRun(active.runDir, active.record);
+        writeRun(cur.runDir, cur.record);
       } catch {
         // the run folder is gone
       }
     }
-    if (running && running.record.source !== 'cron') {
-      const { card, trigger } = running.record;
-      const source = running.record.source ?? 'linear';
+    if (owner && cur && cur.record.source !== 'cron') {
+      const { card, trigger } = cur.record;
+      const source = cur.record.source ?? 'linear';
       const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000).unref());
       const work = (async () => cancelCard(rc.trackers(source), rc.configDir, card, trigger, source, stepStageLabels(rc.config.workflows)))().catch(() => false);
       const finished = await Promise.race([work, timeout]);
@@ -833,6 +944,8 @@ export async function tick(rc: RunContext, only?: string, opts: { workflow?: str
     rc.log(`Error: ${(err as Error).message}`);
     return 1;
   } finally {
+    // A stop that is still writing the run's end and the card's labels finishes first; it exits the process.
+    if (handling) await handling;
     process.off('SIGTERM', onSignal);
     process.off('SIGINT', onSignal);
     if (held) releaseWorkspace(rc.configDir, held);
@@ -928,9 +1041,10 @@ export async function dispatch(rc: RunContext, over: Partial<DispatchDeps> = {})
       } catch {
         // tried again next pass
       }
-      // Runs whose process ended without an outcome are closed as failed.
+      // Runs whose process ended without an outcome were cut off; each is queued again once.
       try {
-        for (const card of closeStale(rc.configDir, liveRuns(rc.configDir))) rc.log(`${card} failed: the run stopped without finishing.`);
+        for (const card of closeStale(rc.configDir, liveRuns(rc.configDir))) rc.log(`${card} was cut off: the run stopped without finishing.`);
+        await requeueInterrupted(rc, Date.now());
       } catch {
         // looked at again next pass
       }

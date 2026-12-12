@@ -1,7 +1,7 @@
-import { context, readConfig, writeConfig } from '../config.ts';
+import { context, interruptedTools, readConfig, setInterrupted, writeConfig } from '../config.ts';
 import { fetchTool, loadTool } from '../loader.ts';
 import { findTool, registry, unavailable, type ToolEntry } from '../registry.ts';
-import type { Tool } from '../tool.ts';
+import type { Tool, ToolContext } from '../tool.ts';
 import { needsTerminal, wantsHelp } from './args.ts';
 
 export function listTools(): number {
@@ -25,48 +25,57 @@ function lookup(name: string | undefined, verb: string): ToolEntry | null {
   return tool ?? null;
 }
 
-export async function addTool(name: string | undefined): Promise<number> {
-  if (needsTerminal('add', 'Run it in a terminal.')) return 2;
-  const entry = lookup(name, 'add');
-  if (!entry) return 2;
+// Install and uninstall, without the terminal check, so `vsf serve` can run
+// them with a context that cannot prompt. `say` receives the failure lines.
+export async function installTool(entry: ToolEntry, ctx: ToolContext, say: (line: string) => void = console.error): Promise<number> {
   if (entry.status === 'planned') {
-    console.error(`${entry.name} is not released yet.`);
+    say(`${entry.name} is not released yet.`);
     return 1;
   }
   if (unavailable(entry)) {
-    console.error(`${entry.name} runs on macOS only.`);
+    say(`${entry.name} runs on macOS only, not on this machine.`);
     return 1;
   }
-  const ctx = context();
   if (!fetchTool(entry, ctx.configDir)) {
-    console.error(`could not download ${entry.pkg}`);
+    say(`could not download ${entry.pkg}`);
     return 1;
   }
   try {
+    if (interruptedTools().includes(entry.name)) ctx.log(`The last setup of ${entry.name} did not finish. Finishing it now.`);
+    setInterrupted(entry.name, true);
     await (await loadTool(entry, ctx.configDir)).install(ctx);
   } catch (err) {
-    console.error(`${entry.name}: ${(err as Error).message}`);
+    say(`${entry.name}: ${(err as Error).message}`);
     return 1;
   }
   const config = readConfig();
   if (!config.tools.includes(entry.name)) writeConfig({ ...config, tools: [...config.tools, entry.name] });
+  setInterrupted(entry.name, false);
   return 0;
+}
+
+export async function uninstallTool(entry: ToolEntry, ctx: ToolContext, say: (line: string) => void = console.error): Promise<number> {
+  const config = readConfig();
+  if (!config.tools.includes(entry.name)) {
+    say(`${entry.name} is not added.`);
+    return 1;
+  }
+  await (await loadTool(entry, ctx.configDir)).uninstall(ctx);
+  writeConfig({ ...config, tools: config.tools.filter((t) => t !== entry.name) });
+  ctx.log(`${entry.name} removed.`);
+  return 0;
+}
+
+export async function addTool(name: string | undefined): Promise<number> {
+  if (needsTerminal('add', 'Run it in a terminal.')) return 2;
+  const entry = lookup(name, 'add');
+  return entry ? installTool(entry, context()) : 2;
 }
 
 export async function removeTool(name: string | undefined): Promise<number> {
   if (needsTerminal('remove', 'Run it in a terminal.')) return 2;
   const entry = lookup(name, 'remove');
-  if (!entry) return 2;
-  const ctx = context();
-  const config = readConfig();
-  if (!config.tools.includes(entry.name)) {
-    console.error(`${entry.name} is not added.`);
-    return 1;
-  }
-  await (await loadTool(entry, ctx.configDir)).uninstall(ctx);
-  writeConfig({ ...config, tools: config.tools.filter((t) => t !== entry.name) });
-  console.log(`${entry.name} removed.`);
-  return 0;
+  return entry ? uninstallTool(entry, context()) : 2;
 }
 
 const INTERNAL = ['tick', 'recall', 'steps'];
@@ -97,7 +106,11 @@ export async function runToolCommand(entry: ToolEntry, args: string[]): Promise<
   // Help never needs the tool to be added; it is fetched as needed.
   const asksHelp = sub === 'help' || sub === '--help' || sub === '-h' || (sub !== undefined && wantsHelp(rest));
   if (!asksHelp && !readConfig().tools.includes(entry.name)) {
-    console.error(`${entry.name} is not added. Run vsf add ${entry.name}`);
+    console.error(
+      interruptedTools().includes(entry.name)
+        ? `${entry.name} was only partly set up: its setup did not finish. Run vsf add ${entry.name} (or vsf setup) to finish it.`
+        : `${entry.name} is not added. Run vsf add ${entry.name}`,
+    );
     return 1;
   }
   const tool = await loadTool(entry, ctx.configDir);

@@ -5,13 +5,16 @@ import { cleanOld, maybeStartClean } from '../src/clean.ts';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cancelCurrent, countRounds, isInterrupted, formatRunLine, jobSummaries, shownOutcome, parseAge, parsePlistArgs, pickCancel, scanRunnerErrors, trackerWarnings, workingLine, workspaceLines } from '../src/control.ts';
+import { cancelCurrent, countRounds, retryTarget, isInterrupted, formatRunLine, jobSummaries, shownOutcome, parseAge, parsePlistArgs, pickCancel, scanRunnerErrors, trackerWarnings, workingLine, workspaceLines } from '../src/control.ts';
 import type { Tracker, Trackers } from '../src/tracker.ts';
 import { agentsDir, readAgentsConfig, writeAgentsConfig, type Workflow } from '../src/config.ts';
 import { liveRuns, lockPath, readWindow, workspaceLockPath, writeCurrent, writeWindow, writeWorkspace, type RunEntry } from '../src/state.ts';
-import { controlCommands } from '../src/control.ts';
+import { controlCommands, probes } from '../src/control.ts';
 import { windowLine } from '../src/usage.ts';
 import type { ToolContext } from '../src/types.ts';
+
+// Status must never run the real engine to read its login.
+probes.login = () => null;
 
 test('parseAge reads days and hours', () => {
   assert.equal(parseAge('14d'), 14 * 86_400_000);
@@ -52,8 +55,8 @@ test('isInterrupted flags running records that are not live', () => {
   assert.equal(isInterrupted(e, []), true);
   assert.equal(isInterrupted(e, [{ pid: 1, card: 'ENG-12', runDir: '/x' }]), false);
   assert.equal(isInterrupted(e, [{ pid: 1, card: 'ENG-3', runDir: '/y', workspace: 'a' }, { pid: 2, card: 'ENG-12', runDir: '/x', workspace: 'b' }]), false, 'a second live run');
-  assert.match(formatRunLine(e), /failed/);
-  assert.equal(shownOutcome(e, []), 'failed');
+  assert.match(formatRunLine(e), /interrupted/);
+  assert.equal(shownOutcome(e, []), 'interrupted');
   assert.equal(shownOutcome(e, [{ pid: 1, card: 'ENG-12', runDir: '/x' }]), 'running');
 });
 
@@ -208,7 +211,7 @@ test('show lists tokens and cost per step and a total', async () => {
 test('a stale run shows its duration up to the last sign of life', () => {
   const steps = [{ step: 'vs-dev', label: 'Dev', startedAt: '2026-10-20T10:00:00.000Z', endedAt: '2026-10-20T10:07:00.000Z' }];
   const e: RunEntry = { card: 'ENG-12', stamp: 'x', dir: '/x', record: record({ outcome: 'running', endedAt: undefined, steps }), logs: [] };
-  assert.match(formatRunLine(e, Date.parse('2026-10-21T10:00:00.000Z'), []), /failed  7m$/);
+  assert.match(formatRunLine(e, Date.parse('2026-10-21T10:00:00.000Z'), []), /interrupted  7m$/);
 });
 
 // Writes a run folder with a record.
@@ -246,7 +249,10 @@ test('status aggregates jobs with handed counts and the last failure', async () 
   assert.ok(job!.lastOkAt);
   assert.deepEqual(job!.today, { runs: 2, failed: 1, handed: 3 });
   assert.equal(await controlCommands.status!([], ctx), 0);
-  assert.ok(logs.some((l) => /^Job nightly \(cron 0 5 \* \* \*\): last failed \d\d:\d\d \(Boom\), 2 runs today, 1 failed, 3 handed\.$/.test(l)), logs.join('\n'));
+  assert.equal(logs[0], '1 thing needs you.');
+  assert.match(logs[1]!, /^  Job nightly \(.+\): Boom\. vsf agents run --workflow nightly fires it now, or vsf agents dismiss nightly\.$/);
+  assert.ok(logs.some((l) => /1 workflow, 0 projects, 1 scheduled job\./.test(l)), logs.join('\n'));
+  assert.ok(!logs.some((l) => /^Job /.test(l)), 'no per-job summary lines in status');
 });
 
 test('status lists failed cards from their latest run only, and ignores cron runs', async () => {
@@ -258,8 +264,8 @@ test('status lists failed cards from their latest run only, and ignores cron run
   writeRunFixture(configDir, 'CRON-1', '2026-10-21T10-00-00-000Z', cronRun('failed', 5));
   assert.equal(await controlCommands.status!(['--json'], ctx), 0);
   const out = JSON.parse(logs.join('\n'));
-  assert.deepEqual(out.failed.map((f: { card: string }) => f.card).sort(), ['ENG-2', 'ENG-3']);
-  assert.deepEqual(out.interrupted, []);
+  assert.deepEqual(out.failed.map((f: { card: string }) => f.card), ['ENG-2']);
+  assert.deepEqual(out.interrupted, ['ENG-3']);
   assert.equal(out.failed.find((f: { card: string }) => f.card === 'ENG-2').reason, 'Bad build.');
 });
 
@@ -272,6 +278,15 @@ test('runs hides scheduled runs unless --jobs is given', async () => {
   logs.length = 0;
   await controlCommands.runs!(['--jobs'], ctx);
   assert.deepEqual(logs.map((l) => l.split('  ')[0]), ['CRON-1']);
+});
+
+test('retry goes back to the workflow the card last ran in, and asks only when it cannot tell', () => {
+  assert.deepEqual(retryTarget(['a', 'b'], 'ORG', 'b'), { name: 'b' });
+  assert.deepEqual(retryTarget(['a'], 'ORG'), { name: 'a' });
+  assert.deepEqual(retryTarget(['a'], 'ORG', 'gone'), { name: 'a' });
+  assert.deepEqual(retryTarget(['a', 'b'], 'ORG', 'gone'), { error: ['More than one workflow starts on team ORG: a, b.', 'Pass --workflow NAME.'], code: 2 });
+  assert.deepEqual(retryTarget(['a', 'b'], 'ORG'), { error: ['More than one workflow starts on team ORG: a, b.', 'Pass --workflow NAME.'], code: 2 });
+  assert.deepEqual(retryTarget([], 'ORG', 'a'), { error: ['No workflow starts on team ORG.'], code: 1 });
 });
 
 test('retry refuses a scheduled run', async () => {

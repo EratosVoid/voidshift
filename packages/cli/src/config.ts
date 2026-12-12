@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolContext } from './tool.ts';
@@ -23,6 +23,28 @@ export function readConfig(): Config {
 export function writeConfig(config: Config): void {
   mkdirSync(configDir(), { recursive: true });
   writeFileSync(configPath(), JSON.stringify(config, null, 2) + '\n');
+}
+
+// Tools whose setup started and did not finish (Ctrl+C, an error), so a
+// re-run can say it is picking up where it stopped. Kept apart from config.json.
+const interruptedPath = () => join(configDir(), 'interrupted.json');
+
+export function interruptedTools(): string[] {
+  try {
+    const list = JSON.parse(readFileSync(interruptedPath(), 'utf8')) as unknown;
+    return Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setInterrupted(name: string, on: boolean): void {
+  const now = interruptedTools();
+  if (now.includes(name) === on) return;
+  const next = on ? [...now, name] : now.filter((n) => n !== name);
+  mkdirSync(configDir(), { recursive: true });
+  if (next.length) writeFileSync(interruptedPath(), JSON.stringify(next) + '\n');
+  else rmSync(interruptedPath(), { force: true });
 }
 
 // `quiet` routes tool output through the setup UI instead of plain lines.

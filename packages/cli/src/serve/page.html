@@ -1,0 +1,993 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>vsf</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --canvas:hsl(30 14% 96.5%);--line:hsl(30 8% 90%);--line-strong:hsl(30 6% 82%);--faint:hsl(30 20% 98.6%);--subtle:hsl(30 12% 95.5%);
+  --ink:hsl(20 10% 9%);--muted:hsl(25 5% 43%);--soft:hsl(25 4% 60%);
+  --accent:hsl(256 42% 46%);--accent-h:hsl(256 42% 40%);--accent-tint:hsl(256 55% 96.5%);--accent-line:hsl(256 35% 89%);
+  --ok:hsl(152 55% 30%);--ok-bg:hsl(152 45% 95%);--ok-line:hsl(152 35% 84%);
+  --warn:hsl(30 85% 33%);--warn-bg:hsl(38 90% 95.5%);--warn-line:hsl(38 70% 82%);
+  --fail:hsl(0 65% 44%);--fail-bg:hsl(0 86% 97%);--fail-line:hsl(0 60% 88%);
+  --run:hsl(207 75% 38%);--run-bg:hsl(207 80% 96%);--run-line:hsl(207 60% 85%);
+  --shadow-xs:0 1px 1px 0 rgb(28 25 23/.04);
+  --shadow-card:0 1px 2px 0 rgb(28 25 23/.05),0 1px 3px -1px rgb(28 25 23/.04);
+  --shadow-panel:0 0 0 1px rgb(28 25 23/.04),0 1px 3px 0 rgb(28 25 23/.05);
+  --shadow-pop:0 4px 8px -2px rgb(0 0 0/.08),0 12px 24px -8px rgb(0 0 0/.12);
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --t-micro:11px;--t-meta:12px;--t-body:14px;--t-title:16px;--t-section:18px;--t-page:20px;--t-stat:24px;
+}
+@media (min-width:1280px){:root{--t-page:24px;--t-stat:28px}}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font:400 14px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+a{color:inherit}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+code,.mono{font-family:var(--mono);font-size:.9em}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.muted{color:var(--muted)}.meta{font-size:var(--t-meta);color:var(--muted)}
+.ic{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.sm{width:15px;height:15px}
+
+/* shell */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);height:100vh}
+.app.rail{grid-template-columns:60px minmax(0,1fr)}
+.side{padding:16px 12px 12px;display:flex;flex-direction:column;overflow-y:auto;position:relative;min-height:0}
+.brand{display:flex;align-items:center;gap:8px;margin:0 4px 16px;text-decoration:none}
+.mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center;flex:none}
+.brand b{font-size:var(--t-section);color:var(--accent);letter-spacing:-.01em}
+.menu{position:absolute;left:0;right:0;top:calc(100% + 6px);background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-pop);padding:6px;z-index:30;min-width:210px}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:8px 10px;border-radius:7px;text-align:left}
+.menu button:hover{background:var(--subtle)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+.grp{display:flex;flex-direction:column;gap:2px}
+.glabel{font-size:var(--t-meta);color:var(--soft);padding:16px 10px 4px}
+.ni{display:flex;align-items:center;gap:12px;padding:7px 10px;border-radius:8px;color:hsl(25 5% 30%);text-decoration:none;position:relative;border:1px solid transparent}
+.ni .ic{color:var(--muted)}
+.ni:hover{background:hsl(30 12% 93%)}
+.ni.on{background:var(--accent-tint);border-color:var(--accent-line);color:var(--ink)}
+.ni.on .ic{color:var(--accent)}
+.cnt{margin-left:auto;font-style:normal;font-size:var(--t-meta);font-weight:700;background:var(--accent);color:#fff;border-radius:99px;min-width:20px;height:20px;line-height:20px;text-align:center;padding:0 6px}
+.sgap{flex:1;min-height:12px}
+.sfoot{display:flex;flex-direction:column;gap:4px}
+.who{display:flex;align-items:center;gap:10px;padding:8px 8px 4px}
+.av{width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;display:grid;place-items:center;flex:none;font-size:13px}
+.who .n{flex:1;min-width:0;line-height:1.2}
+.who .n small{display:block;color:var(--muted);font-size:var(--t-meta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iconbtn{background:none;border:0;width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:var(--muted);flex:none}
+.iconbtn:hover{background:hsl(30 12% 93%);color:var(--ink)}
+.rail .side{align-items:center;padding:16px 6px 12px}
+.rail .brand{margin:0 0 14px}
+.rail .grp{align-items:center}
+.rail .ni{padding:0;width:38px;height:38px;justify-content:center}
+.rail .ni+.ni{margin-top:2px}
+.rail .grp+.grp{margin-top:10px}
+.rail .sfoot{align-items:center}
+.rail .who{padding:4px 0}
+
+.panel{margin:8px 8px 8px 0;background:#fff;border-radius:12px;box-shadow:var(--shadow-panel);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.rail .panel{margin-left:0}
+.scroll{flex:1;overflow:auto;padding:32px 32px 40px;min-height:0}
+.page{max-width:1280px;margin:0 auto}
+.cmdfoot{flex:none;border-top:1px solid var(--line);padding:8px 32px;font:12px/1.4 var(--mono);color:hsl(25 5% 55%);display:flex;gap:6px;background:#fff;min-height:35px;align-items:center}
+.cmdfoot b{font-weight:400;color:hsl(25 5% 36%)}
+.cmdfoot .hint{margin-left:auto;font-family:var(--sans);font-size:var(--t-meta);color:var(--soft)}
+.top,.tabs{display:none}
+
+/* page header */
+.head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:24px}
+h1{font-size:var(--t-page);line-height:1.2;margin:0;font-weight:700;letter-spacing:-.01em}
+.sub{margin:4px 0 0;color:var(--muted)}
+.hacts{display:flex;gap:8px;align-items:center;flex:none}
+h2{font-size:var(--t-title);line-height:1.2;margin:0;font-weight:700}
+h3{margin:0;font-size:var(--t-title)}
+.btn{height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:#fff;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;text-decoration:none;box-shadow:var(--shadow-xs);color:var(--ink)}
+.btn:hover{background:var(--faint);border-color:var(--line-strong)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 1px 2px rgb(60 40 110/.25)}
+.btn.primary:hover{background:var(--accent-h);border-color:var(--accent-h)}
+.btn.text{border-color:transparent;background:transparent;box-shadow:none}
+.btn.text:hover{background:var(--subtle)}
+.btn.sm{height:30px;padding:0 11px;font-size:13px;border-radius:7px}
+.btn.danger{color:var(--fail)}
+.btn.danger-fill{background:var(--fail);border-color:var(--fail);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.back{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--muted);flex:none;text-decoration:none;margin-top:-2px}
+.back:hover{background:var(--subtle);color:var(--ink)}
+
+/* cards, stats */
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-card);min-width:0}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.ch a.more{font-size:13px;color:var(--muted);text-decoration:none}.ch a.more:hover{color:var(--accent)}
+.cb{padding:16px 20px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:24px}
+.stat{padding:16px 18px;position:relative;display:block;text-decoration:none}
+a.stat:hover{border-color:var(--line-strong)}
+.stat .l{color:var(--muted)}
+.stat .v{font-size:var(--t-stat);font-weight:700;line-height:1.2;margin-top:6px;letter-spacing:-.01em}
+.stat .ic{position:absolute;top:16px;right:16px}
+.ic.t-ok{color:hsl(152 55% 38%)}.ic.t-warn{color:hsl(32 90% 50%)}.ic.t-fail{color:hsl(0 72% 51%)}.ic.t-run{color:hsl(207 75% 48%)}.ic.t-mute{color:var(--soft)}
+.cols{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-meta);line-height:18px;padding:0 8px;border-radius:99px;border:1px solid var(--line-strong);background:var(--subtle);color:hsl(25 5% 38%);white-space:nowrap}
+.pill i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.pill.ok{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn)}
+.pill.fail{background:var(--fail-bg);border-color:var(--fail-line);color:var(--fail)}
+.pill.run{background:var(--run-bg);border-color:var(--run-line);color:var(--run)}
+.pill.run i{animation:pulse 1.8s infinite}
+.pill.plain{background:#fff;color:var(--muted)}.pill.plain i{display:none}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.pill.run i{animation:none}}
+.attn{max-width:960px;display:flex;flex-direction:column;gap:20px}
+.notice{display:flex;gap:12px;align-items:center;padding:12px 16px;border:1px solid var(--warn-line);background:var(--warn-bg);border-radius:10px;margin-bottom:24px}
+.notice .ic{color:hsl(32 90% 45%)}
+.notice p{margin:0;flex:1}
+.notice a{font-weight:700;color:var(--warn);text-decoration:none;white-space:nowrap}
+.empty{color:var(--muted);padding:20px;text-align:center}
+
+/* filter bar */
+.fbar{display:flex;gap:12px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+.search{position:relative;display:flex;align-items:center;width:280px;max-width:100%}
+.search .ic{position:absolute;left:11px;color:var(--soft);width:16px;height:16px}
+.search input{width:100%;height:36px;border:1px solid var(--line);border-radius:8px;padding:0 36px 0 34px;background:#fff;box-shadow:var(--shadow-xs)}
+.search input::placeholder{color:hsl(25 5% 55%)}
+.search input:focus{outline:2px solid var(--accent-line);border-color:var(--accent)}
+.search kbd{position:absolute;right:8px;font:12px var(--mono);border:1px solid var(--line);border-radius:5px;padding:0 6px;color:var(--muted);background:var(--faint)}
+.segs{display:inline-flex;border:1px solid var(--line);background:var(--faint);border-radius:8px;padding:2px;gap:2px;max-width:100%}
+.segs button{border:1px solid transparent;background:transparent;border-radius:6px;padding:0 12px;height:30px;color:var(--muted);white-space:nowrap}
+.segs button:hover{color:var(--ink)}
+.segs button[aria-pressed=true]{background:#fff;border-color:var(--line);color:var(--ink);box-shadow:var(--shadow-xs)}
+.segs button em{font-style:normal;color:var(--soft);margin-left:4px;font-size:var(--t-meta)}
+select.sel{height:36px;border:1px solid var(--line);border-radius:8px;padding:0 34px 0 12px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%237a746f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;appearance:none;-webkit-appearance:none;box-shadow:var(--shadow-xs);max-width:100%}
+.count{margin-left:auto;color:var(--muted)}
+
+/* tables */
+.tcard{overflow:hidden}
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-weight:400;font-size:var(--t-meta);color:var(--muted);text-align:left;padding:10px 16px;background:var(--faint);border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:13px 16px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.tbl td.c-main{white-space:normal}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover td{background:var(--faint)}
+.tbl tr[data-href]{cursor:pointer}
+.tbl .r{text-align:right}
+.tbl .id{font-weight:700;text-decoration:none;color:var(--ink)}
+.tbl .id:hover{color:var(--accent)}
+.tbl .tt{color:var(--muted);display:block;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.num{font-variant-numeric:tabular-nums}
+
+/* needs you rows */
+.nrow{display:flex;gap:16px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}
+.nrow:last-child{border-bottom:0}
+.nrow:hover{background:var(--faint)}
+.nrow .mn{flex:1;min-width:0}
+.nrow .l1{display:flex;gap:8px;align-items:center;min-width:0}
+.nrow .l1 .pill{flex:none}
+.nrow .l1 a{font-weight:700;text-decoration:none}.nrow .l1 a:hover{color:var(--accent)}
+.nrow .l1 span.ti{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.nrow .l1 a,.nrow .l1 b{flex:none}
+.foot>span:not(.pill){flex:1 1 0;min-width:0}.foot .ic{flex:none}
+.foot a{color:var(--accent);text-decoration:none}.foot a:hover{text-decoration:underline}
+.nrow .l2{color:var(--muted);margin-top:2px}
+.acts{display:flex;gap:6px;flex:none;align-items:center}
+.foot{padding:12px 20px;border-top:1px solid var(--line);color:var(--muted);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.foot>span.facts{flex:none;display:flex;gap:4px;flex-wrap:wrap}
+.lrow{display:flex;gap:12px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line)}
+.legend{margin:0}
+.lrow:last-child{border-bottom:0}
+.lrow .tm{width:44px;color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+.lrow .g{flex:1;min-width:0}
+.lrow a{text-decoration:none}.lrow a:hover{color:var(--accent)}
+.bar{height:6px;background:var(--subtle);border-radius:9px;overflow:hidden;flex:1;min-width:60px;border:1px solid var(--line)}
+.bar i{display:block;height:100%;background:hsl(152 40% 45%);border-radius:9px}
+.bar.warn i{background:hsl(32 85% 52%)}.bar.fail i{background:hsl(0 70% 52%)}
+.res{display:flex;align-items:center;gap:12px;padding:8px 0}
+.res .k{width:92px;color:var(--muted);flex:none;white-space:nowrap}
+.res .x{font-size:13px;color:var(--muted);min-width:44px;text-align:right;white-space:nowrap}
+
+/* detail */
+.dhead{display:flex;gap:12px;align-items:flex-start;margin-bottom:20px}
+.dhead .mn{flex:1;min-width:0}
+.dtitle{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dtitle h1{font-size:var(--t-page)}
+.dmeta{margin-top:4px;color:var(--muted)}
+.stepper{display:flex;align-items:center;padding:14px 20px;gap:12px;margin-bottom:16px;overflow-x:auto}
+.st{white-space:nowrap}
+.st{display:flex;align-items:center;gap:8px;flex:none}
+.st .c{width:26px;height:26px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font-size:var(--t-meta);color:var(--muted);background:#fff}
+.st .c .ic{width:14px;height:14px;stroke-width:2}
+.st.done .c{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
+.st.warn .c{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn)}
+.st.fail .c{background:var(--fail-bg);border-color:var(--fail-line);color:var(--fail)}
+.st.now .c{border:2px solid var(--accent);color:var(--accent);background:#fff}
+.st.todo{color:var(--muted)}
+.st small{color:var(--muted);font-size:var(--t-meta);margin-left:2px}
+.sline{flex:1;height:1px;background:var(--line-strong);min-width:16px}
+.kvl{display:grid;grid-template-columns:auto 1fr;gap:8px 20px}
+.kvl dt{color:var(--muted)}.kvl dd{margin:0;text-align:right}
+.steprow{border-bottom:1px solid var(--line)}
+.steprow:last-child{border-bottom:0}
+.steprow summary{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 20px;cursor:pointer;list-style:none}
+.steprow summary::-webkit-details-marker{display:none}
+.steprow summary::after{content:'';width:8px;height:8px;border-right:1.6px solid var(--soft);border-bottom:1.6px solid var(--soft);transform:rotate(45deg);order:9;margin:0 4px 0 -4px}
+.steprow[open] summary::after{transform:rotate(-135deg)}
+.steprow summary:hover{background:var(--faint)}
+.steprow .tm{color:var(--muted);font-size:13px;margin-left:auto;white-space:nowrap}
+.steprow .body{padding:0 20px 16px;color:var(--muted)}
+pre.log{background:var(--faint);border:1px solid var(--line);color:hsl(20 8% 22%);padding:14px;border-radius:8px;overflow:auto;font:12.5px/1.65 var(--mono);max-height:320px;margin:0;white-space:pre-wrap}
+.nextbox{display:flex;gap:10px;padding:12px 14px;background:var(--accent-tint);border:1px solid var(--accent-line);border-radius:8px;margin-top:14px}
+.nextbox .ic{color:var(--accent);margin-top:2px}
+.lbl{font-size:var(--t-meta);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+
+/* flow chips and automation steps */
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip-a,.chip-c{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-meta);line-height:20px;padding:0 9px;white-space:nowrap}
+.chip-a{border-radius:99px;background:var(--accent-tint);border:1px solid var(--accent-line);color:var(--accent)}
+.chip-a .ic{width:12px;height:12px}
+.chip-c{border-radius:4px;background:var(--subtle);border:1px solid var(--line-strong);font-family:var(--mono);color:hsl(25 5% 30%)}
+.chip-c::before{content:'$';color:var(--soft)}
+.legend{display:flex;gap:14px;align-items:center;color:var(--muted);margin-bottom:12px;flex-wrap:wrap}
+.astep{display:flex;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line);align-items:flex-start}
+.astep:last-child{border-bottom:0}
+.astep .no{width:26px;height:26px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;color:var(--muted);font-size:var(--t-meta);flex:none}
+.astep.agent .no{border-radius:50%;background:var(--accent-tint);border-color:var(--accent-line);color:var(--accent)}
+.astep.command .no{border-radius:5px;background:var(--subtle);font-family:var(--mono)}
+.astep .nm{font-weight:700}
+.astep.command .nm{font-family:var(--mono);font-weight:400}
+
+/* tools */
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.tool{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.tool .th{display:flex;align-items:center;gap:12px}
+.tool .tile{width:34px;height:34px;border-radius:9px;background:var(--accent-tint);color:var(--accent);display:grid;place-items:center;flex:none}
+.tool .th a{font-weight:700;text-decoration:none;flex:1;min-width:0}.tool .th a:hover{color:var(--accent)}
+.tool p{margin:0;color:var(--muted);flex:1}
+.tool .tf{display:flex;gap:8px;align-items:center}
+.tool .tf .cat{color:var(--soft);font-size:var(--t-meta);margin-left:auto}
+.sec{margin:32px 0 12px;display:flex;align-items:baseline;gap:10px}
+.sec h2{font-size:var(--t-section)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:0 12px;height:30px;color:var(--muted)}
+.chip:hover{color:var(--ink);border-color:var(--line-strong)}
+.chip[aria-pressed=true]{background:var(--accent-tint);border-color:var(--accent-line);color:var(--accent)}
+.cmd1{display:flex;gap:10px;align-items:center;padding:10px 12px;background:var(--faint);border:1px solid var(--line);border-radius:8px;font:13px var(--mono)}
+.cmd1+.cmd1{margin-top:8px}
+
+/* health */
+.hrow{display:flex;gap:14px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}
+.hrow:last-child{border-bottom:0}
+.hrow .ic.t{flex:none}
+.hrow .mn{flex:1;min-width:0}
+.hrow .mn b{font-weight:700}
+
+/* schedule */
+.tline{position:relative;padding:8px 20px 12px}
+.te{display:flex;gap:14px;align-items:flex-start;padding:10px 0;position:relative}
+.te .tm{min-width:48px;white-space:nowrap;color:var(--muted);flex:none;font-variant-numeric:tabular-nums;padding-top:1px}
+.te .dot{width:11px;height:11px;border-radius:50%;border:2px solid var(--line-strong);background:#fff;flex:none;margin-top:5px;position:relative;z-index:1}
+.te .dot.ok{background:hsl(152 50% 42%);border-color:hsl(152 50% 42%)}.te .dot.fail{background:hsl(0 70% 52%);border-color:hsl(0 70% 52%)}
+.te::before{content:'';position:absolute;left:67px;top:0;bottom:0;width:1px;background:var(--line)}
+.te .g{flex:1;min-width:0}
+.te .g a{font-weight:700;text-decoration:none}.te .g a:hover{color:var(--accent)}
+.nowrow{display:flex;align-items:center;gap:14px;padding:6px 0;color:var(--accent);font-weight:700;position:relative;z-index:1}
+.nowrow .tm{min-width:48px}.nowrow .ln{flex:1;height:2px;background:var(--accent);opacity:.5;border-radius:2px}
+.daylbl{font-size:var(--t-meta);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 2px 62px}
+.wk{padding:12px 20px;border-bottom:1px solid var(--line)}.wk:last-child{border-bottom:0}
+.wk .d{display:flex;justify-content:space-between;font-weight:700;margin-bottom:6px}
+.wk .d span{font-weight:400;color:var(--muted)}
+.wk .j{display:flex;gap:10px;color:var(--muted);font-size:13px;padding:1px 0}
+.wk .j b{font-weight:400;color:var(--ink);font-variant-numeric:tabular-nums;min-width:40px;white-space:nowrap}
+
+/* settings */
+.set{max-width:780px}
+.set .card{margin-bottom:16px}
+.srow{display:flex;gap:16px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}
+.srow:last-child{border-bottom:0}
+.srow .mn{flex:1;min-width:0}.srow .mn b{font-weight:700}
+.step2{display:flex;align-items:center;gap:10px}
+.step2 b{min-width:20px;text-align:center}
+
+/* toast, dialogs */
+#toast{position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:60;max-width:92vw}
+.toast{background:hsl(20 10% 11%);color:#fff;padding:11px 16px;border-radius:10px;box-shadow:var(--shadow-pop)}
+.toast .r{display:flex;gap:16px;align-items:center}
+.toast code{display:block;opacity:.65;margin-top:2px;font-size:12px}
+.undo{background:none;border:0;color:hsl(256 80% 82%);text-decoration:underline;padding:0;font-weight:700}
+.sheet-bg{position:fixed;inset:0;background:rgb(28 25 23/.35);display:flex;align-items:center;justify-content:center;z-index:50}
+.sheet-bg.bottom{align-items:flex-end}
+.dlg{background:#fff;border-radius:14px;padding:22px;width:min(460px,92vw);box-shadow:0 12px 40px -8px rgb(0 0 0/.25);max-height:86vh;overflow:auto}
+.dlg h3{font-size:var(--t-section)}
+.dlg p{margin:6px 0 0}
+.cmdbox{display:flex;gap:8px;align-items:center;background:var(--faint);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:14px 0 18px;font:13px var(--mono);overflow:auto}
+.cmdbox button{margin-left:auto}
+.dact{display:flex;gap:8px;justify-content:flex-end}
+.pick{display:flex;flex-direction:column;margin:12px -8px 0}
+.pick button,.pick a{display:flex;align-items:center;gap:12px;width:100%;padding:10px 8px;border:0;background:none;border-radius:8px;text-align:left;text-decoration:none}
+.pick button:hover,.pick a:hover{background:var(--subtle)}
+.pick small{display:block;color:var(--muted);font-size:var(--t-meta);line-height:1.3}
+.bottom .dlg{border-radius:16px 16px 0 0;width:100%;padding-bottom:calc(22px + env(safe-area-inset-bottom))}
+
+.mm,.mm-b{display:none}
+.mm{font-size:13px;color:var(--muted);margin-top:1px}
+.tbl td.nw,.tbl th{white-space:nowrap}
+.tbl td.c-main{min-width:0}
+.tbl .tt{max-width:min(420px,34vw)}
+.dhead{flex-wrap:wrap}
+.dhead .mn{flex:1 1 260px}
+.dhead .hacts{flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.dmorewrap,.dmore{display:none}
+.sr1{display:flex;gap:12px;align-items:center;flex-wrap:wrap;min-width:0}
+.sl small{white-space:nowrap}
+.ovlbg{display:none}
+.app.ovl{grid-template-columns:60px minmax(0,1fr)}
+.app.ovl .panel{grid-column:2;margin-left:0}
+.app.ovl .side{position:fixed;left:0;top:0;bottom:0;width:240px;background:var(--canvas);z-index:40;box-shadow:var(--shadow-pop)}
+.app.ovl .ovlbg{display:block;position:fixed;top:0;bottom:0;left:240px;right:0;background:rgb(28 25 23/.25);z-index:-1}
+@media (max-width:1279px){
+  .scroll{padding:24px 24px 32px}
+  .cmdfoot{padding:8px 24px}
+  .lo-hide,.tbl td.lo-hide{display:none}
+  .mm{display:block}
+  .stat .v{font-size:24px}
+  .stat .l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:26px}
+  .stat .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dhead .mn{flex:1 1 160px}
+  .dsec .btn{padding:0 10px}
+}
+@media (max-width:999px){
+  .cols{grid-template-columns:minmax(0,1fr)}
+  .grid3{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:899px){
+  .mm-b{display:inline}
+  .tbl thead{display:none}
+  .tbl,.tbl tbody{display:block}
+  .tbl tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:center}
+  .tbl tr:last-child{border-bottom:0}
+  .tbl td{display:block;padding:0;border:0}
+  .tbl tbody tr:hover td{background:none}
+  .tbl td.m-hide{display:none}
+  .tbl .tt{max-width:none;overflow:hidden;text-overflow:ellipsis}
+  .tbl td.c-main{overflow:hidden}
+}
+@media (max-width:759px){
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .stat{padding:12px 14px}.stat .ic{top:12px;right:12px}
+  .stat .v{font-size:22px}
+}
+@media (max-width:599px){
+  body{overflow:auto;height:auto;background:#fff}
+  .app,.app.rail,.app.ovl{display:block;height:auto}
+  .side{display:none}
+  .panel{margin:0;border-radius:0;box-shadow:none;display:block;overflow:visible}
+  .scroll{overflow:visible;padding:16px 16px 100px}
+  .cmdfoot{display:none}
+  .top{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:20;background:#fff;padding:10px 16px;border-bottom:1px solid var(--line)}
+  .top .brand{margin:0}
+  .tabs{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);z-index:20;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+  .tabs a,.tabs button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:var(--t-meta);text-decoration:none;color:var(--muted);padding:4px 0;position:relative;min-height:46px;justify-content:center;background:none;border:0}
+  .tabs .on{color:var(--accent);font-weight:700}
+  .tabs .ic{width:22px;height:22px}
+  .tabs .cnt{position:absolute;top:0;left:calc(50% + 6px);min-width:17px;height:17px;line-height:17px;font-size:11px;padding:0 4px}
+  .head{flex-direction:column;gap:12px;margin-bottom:18px}
+  .head .hacts{width:100%;flex-wrap:wrap}.head .hacts .btn:only-child{flex:1}
+  .stats{margin-bottom:18px}
+  .fbar{gap:10px}.search{width:100%}.search kbd{display:none}
+  .segs{overflow-x:auto;width:100%}
+  select.sel{flex:1}.count{width:100%;margin-left:0}
+  .grid3{grid-template-columns:minmax(0,1fr)}
+  .nrow{flex-direction:column;align-items:stretch;gap:10px;padding:14px 16px}
+  .acts{flex-wrap:wrap}
+  .stepper{padding:12px 14px;gap:8px;overflow:hidden}
+  .st .sl{display:none}.st.cur .sl{display:block}
+  .sline{min-width:8px}
+  .ch{padding:12px 16px}.cb{padding:14px 16px}
+  .hrow,.srow{padding:12px 16px;flex-wrap:wrap}
+  .lrow{padding:10px 16px}
+  .tline{padding:8px 16px 12px}
+  .dhead{flex-wrap:wrap;gap:8px 12px}
+  .dhead .mn{flex:1 1 calc(100% - 50px)}
+  .dhead .hacts{flex:1 1 100%;justify-content:flex-start;margin-left:44px;flex-wrap:nowrap}
+  .dsec{display:none}
+  .dmorewrap{display:block;position:relative}
+  .dmore{display:inline-flex}
+  .dmorewrap .menu{left:auto;right:auto;left:0;min-width:200px}
+  .dmorewrap .menu .btn{width:100%;justify-content:flex-start;border:0;box-shadow:none;background:none}
+  .steprow summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:12px 16px}
+  .steprow summary::after{grid-column:2;grid-row:1;margin:0 4px}
+  .steprow .tm{grid-column:1/-1;grid-row:2;margin:0}
+  .steprow .body{padding:0 16px 14px}
+  #toast{bottom:84px}
+}
+.ni .pip{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--accent);border:2px solid var(--canvas)}
+.topn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.toast.bad{background:hsl(0 55% 26%)}
+.btn[disabled],.btn[aria-busy=true]{opacity:.55;pointer-events:none}
+.sel{max-width:100%}
+.kvl{margin:0}
+.who .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flowsvg{display:block;width:100%;height:auto;max-width:420px;margin:0 auto;overflow:visible}
+.flowsvg text{font-family:var(--sans)}
+.fn rect{fill:#fff;stroke:var(--line-strong);stroke-width:1.2}
+.fn.trig rect{fill:var(--accent-tint);stroke:var(--accent-line)}
+.fn.ok rect{stroke:var(--ok-line)}.fn.warn rect{stroke:var(--warn-line)}.fn.fail rect{stroke:var(--fail-line);fill:var(--fail-bg)}.fn.run rect{stroke:var(--run-line);fill:var(--run-bg)}
+.fn .t1{font-size:13px;font-weight:700;fill:var(--ink)}
+.fn .t2{font-size:11px;fill:var(--muted)}
+.fn.trig .t2{fill:var(--accent);font-size:12px}
+.fn .chip{font-size:11px;fill:var(--muted)}
+.fn .chip.ok{fill:var(--ok)}.fn .chip.warn{fill:var(--warn)}.fn .chip.fail{fill:var(--fail)}.fn .chip.run{fill:var(--run)}
+.fe{fill:none;stroke:var(--line-strong);stroke-width:1.5}
+.fe.loop{stroke:var(--warn);stroke-dasharray:5 4}
+.ah{fill:var(--line-strong)}.ahl{fill:var(--warn)}
+.lt{font-size:11px;fill:var(--warn)}.lt.s{fill:var(--muted)}
+.pick a{color:inherit}
+</style>
+</head>
+<body>
+<div class="top" id="top"></div>
+<div class="app" id="app"><aside class="side" id="side" aria-label="Main"></aside><main class="panel"><div class="scroll" id="scroll"></div><div class="cmdfoot" id="cmdfoot" aria-live="off"></div></main></div>
+<nav class="tabs" id="tabs" aria-label="Main"></nav>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="sheet"></div>
+<script nonce="{{NONCE}}">
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const cap=s=>s?s[0].toUpperCase()+s.slice(1):s;
+const plural=(n,w)=>n+' '+w+(n==1?'':'s');
+const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'';
+const enc=encodeURIComponent;
+const rel=t=>{const m=Math.round((Date.now()-Date.parse(t))/60000);if(m<1)return 'just now';if(m<60)return m+' min ago';const h=Math.round(m/60);if(h<24)return h+' h ago';const d=Math.round(h/24);return d==1?'yesterday':d+' days ago'};
+const clock=t=>{const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const dayKey=d=>d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate();
+const dayName=t=>{const d=new Date(t),n=new Date();if(dayKey(d)==dayKey(n))return 'Today';if(dayKey(d)==dayKey(new Date(n.getTime()-864e5)))return 'Yesterday';return d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})};
+const dur=(a,b)=>{const m=Math.max(0,Math.round(((b?Date.parse(b):Date.now())-Date.parse(a))/60000));return m<1?'under a min':m<60?m+' min':Math.floor(m/60)+' h '+(m%60?pad(m%60)+' min':'')};
+const money=n=>'$'+(n||0).toFixed(2);
+const cmdAttr=c=>c?` data-cmd="${esc(c)}"`:'';
+const RES={done:'Done',verified:'Done',SHIP:'Done',pushed:'Done',FIX:'Changes needed',failed:'Failed',parked:'Stuck',running:'Running',cancelled:'Cancelled',changes:'Changes needed',SKIP:'Skipped'};
+const tone=o=>({verified:'ok',done:'ok',SHIP:'ok',pushed:'ok',failed:'fail',parked:'warn',changes:'warn',FIX:'warn',running:'run',cancelled:''}[o]||'');
+
+const pill=(t,w)=>`<span class="pill ${t}"><i></i>${esc(w)}</span>`;
+const outPill=o=>pill(tone(o)||'',RES[o]||o||'Unknown');
+const needs=o=>o=='failed'||o=='parked'||o=='changes';
+const SRC={linear:'Linear',voidtrack:'VoidTrack',cron:'Schedule'};
+/* -------- state -------- */
+let ST=null,OFFLINE=false,LOADING_ERR='';
+const S={filter:'all',wf:'all',q:'',rail:'open',dmore:false,showOld:false,busy:new Set(),open:{},det:{},logSel:{},logText:{},runnerLog:null};
+const T0=Date.now();
+const runs=()=>ST?ST.runs:[];
+const wfNames=()=>ST?ST.workflows.map(w=>w.name):[];
+const hasAgents=()=>!!ST&&ST.tools.includes('agents');
+/* -------- toast, dialogs, command footer -------- */
+let UNDO=null;
+function toast(msg,cmd,undo,bad){
+  UNDO=undo||null;
+  const e=$('#toast');
+  e.innerHTML='<div class="toast'+(bad?' bad':'')+'"><div class="r"><span>'+esc(msg)+'</span>'+(undo?'<button class="undo" data-undo="1">Undo</button>':'')+'</div>'+(cmd?'<code>$ '+esc(cmd)+'</code>':'')+'</div>';
+  clearTimeout(toast.t);toast.t=setTimeout(()=>e.innerHTML='',bad?9000:6000);
+}
+function ask(o){return new Promise(res=>{ask.res=res;$('#sheet').innerHTML=`<div class="sheet-bg" data-sheet="no"><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(o.title)}"><h3>${esc(o.title)}</h3><p class="muted">${esc(o.body)}</p><div class="cmdbox"><span>$ ${esc(o.cmd)}</span><button class="btn sm" data-copy="${esc(o.cmd)}">Copy</button></div><div class="dact"><button class="btn" data-sheet="no">${esc(o.keep||'Keep it')}</button><button class="btn ${o.danger?'danger-fill':'primary'}" data-sheet="yes">${esc(o.label)}</button></div></div></div>`})}
+function closeSheet(v){$('#sheet').innerHTML='';ask.res&&ask.res(v);ask.res=null}
+const ROUTECMD={'':'vsf agents status',work:'vsf agents runs',automations:'vsf agents workflows',schedule:'vsf agents status',tools:'vsf tools',health:'vsf doctor',settings:'vsf agents status'};
+const route0=()=>location.hash.replace(/^#\/?/,'').split('/').map(decodeURIComponent);
+const curRoute=()=>route0()[0];
+function setCmd(c){$('#cmdfoot').innerHTML='<span>$</span> <b>'+esc(c)+'</b><span class="hint">Hover an action to see its command</span>'}
+document.addEventListener('mouseover',e=>{const t=e.target.closest('[data-cmd]');if(t)setCmd(t.dataset.cmd)});
+document.addEventListener('mouseout',e=>{if(e.target.closest('[data-cmd]'))setCmd(ROUTECMD[curRoute()]||'vsf agents status')});
+document.addEventListener('focusin',e=>{const t=e.target.closest('[data-cmd]');if(t)setCmd(t.dataset.cmd)});
+/* -------- the server's actions -------- */
+async function post(body){
+  const res=await fetch('/api/action',{method:'POST',headers:{'content-type':'application/json','x-vsf-serve':'1'},body:JSON.stringify(body)});
+  let j={};try{j=await res.json()}catch(e){}
+  if(!res.ok)return {ok:false,message:j.error||('Refused ('+res.status+')'),cmd:''};
+  return j;
+}
+// Runs one action, shows what the command said, and reads the state again.
+async function act(body,o){
+  o=o||{};const key=o.key||body.action;
+  if(S.busy.has(key))return false;
+  S.busy.add(key);redraw();
+  if(o.wait)toast(o.wait,o.cmd);
+  let r;
+  try{r=await post(body)}catch(e){r={ok:false,message:'Could not reach vsf serve.',cmd:''}}
+  S.busy.delete(key);
+  if(r.ok){
+    const undo=o.undo?async()=>{const u=await post(o.undo);toast(u.ok?u.message:'Could not undo: '+u.message,u.cmd,null,!u.ok);await load(true)}:null;
+    toast(o.done?o.done:r.message,r.cmd||o.cmd,undo);
+  }else toast(r.message||'Failed.',r.cmd||o.cmd,null,true);
+  await load(true);
+  return r.ok;
+}
+/* -------- loading -------- */
+async function load(force){
+  try{
+    const res=await fetch('/api/state'+(ST&&!force?'?rev='+ST.rev:''),{cache:'no-store'});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const j=await res.json();
+    const was=OFFLINE;OFFLINE=false;
+    if(j.unchanged){if(was)redraw();return}
+    ST=j;onState();
+  }catch(e){
+    if(!OFFLINE){OFFLINE=true;ST?redraw():route()}
+  }
+}
+function onState(){
+  const [r,card,stamp]=route0();
+  if(r=='work'&&card)fetchRun(card,stamp,true);
+  if(!(document.activeElement&&document.activeElement.tagName=='SELECT'))redraw();
+}
+async function getJson(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||('HTTP '+r.status));return r.json()}
+async function fetchRun(card,stamp,quiet){
+  const k=card+'/'+(stamp||'');
+  if(!quiet&&S.det[k]&&(S.det[k].data||S.det[k].err||S.det[k].loading))return;
+  if(!S.det[k])S.det[k]={data:null,err:'',loading:true};
+  try{
+    const d=await getJson('/api/run?card='+enc(card)+(stamp?'&stamp='+enc(stamp):''));
+    S.det[k]={data:d,err:'',loading:false};
+    const files=d.logs||[];
+    const sel=S.logSel[k]&&files.includes(S.logSel[k])?S.logSel[k]:files[files.length-1];
+    if(sel){S.logSel[k]=sel;await fetchLog(card,d.stamp,sel,k,true)}
+  }catch(e){S.det[k]={data:S.det[k].data,err:e.message,loading:false}}
+  const [r,c,s]=route0();if(r=='work'&&c==card&&(s||'')==(stamp||''))redraw();
+}
+async function fetchLog(card,stamp,file,k,quiet){
+  try{S.logText[k+'|'+file]=(await getJson('/api/log?card='+enc(card)+'&stamp='+enc(stamp)+'&file='+enc(file)+'&lines=400')).text}
+  catch(e){S.logText[k+'|'+file]='Could not read the log: '+e.message}
+  if(!quiet)redraw();
+}
+
+const I={
+ ask:'<path d="M11 3.5l1.7 4.4 4.4 1.7-4.4 1.7L11 15.7l-1.7-4.4L4.9 9.6l4.4-1.7z"/><path d="M18 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+ home:'<path d="M4 11l8-7 8 7v8.5a.5.5 0 0 1-.5.5H15v-6H9v6H4.5a.5.5 0 0 1-.5-.5z"/>',
+ work:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
+ flow:'<circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 12H12l3.8-5M12 12l3.8 5"/>',
+ cal:'<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>',
+ tools:'<path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21"/>',
+ health:'<path d="M12 3l7 3v5.5c0 4.3-2.9 7.7-7 9.5-4.1-1.8-7-5.2-7-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+ memory:'<path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z"/><path d="M5 20.5A2.5 2.5 0 0 0 7.5 23H19v-5"/><path d="M9 8h6"/>',
+ activity:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+ settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+ search:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
+ chev:'<path d="M6 9l6 6 6-6"/>',
+ back:'<path d="M19 12H5M11 6l-6 6 6 6"/>',
+ panel:'<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9 4.5v15"/>',
+ guide:'<path d="M2.5 9.5L12 5l9.5 4.5L12 14z"/><path d="M6.5 11.5v4.5c0 1.2 2.5 2.5 5.5 2.5s5.5-1.3 5.5-2.5v-4.5"/>',
+ out:'<path d="M14 4h4.5a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 16l4-4-4-4M14 12H4"/>',
+ server:'<rect x="4" y="4" width="16" height="6.5" rx="2"/><rect x="4" y="13.5" width="16" height="6.5" rx="2"/><path d="M8 7.2h.01M8 16.8h.01"/>',
+ laptop:'<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+ alert:'<path d="M12 4l9 15.5H3z"/><path d="M12 10v4.2M12 17h.01"/>',
+ warnc:'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 15.5h.01"/>',
+ clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+ play:'<circle cx="12" cy="12" r="8.5"/><path d="M10.5 9l4.5 3-4.5 3z"/>',
+ coin:'<circle cx="12" cy="12" r="8.5"/><path d="M14.5 9.5c-.5-.8-1.4-1.2-2.5-1.2-1.4 0-2.5.7-2.5 1.8s1 1.5 2.5 1.9 2.5.8 2.5 1.9-1.1 1.8-2.5 1.8c-1.1 0-2-.4-2.5-1.2M12 6.5v1.8M12 15.7v1.8"/>',
+ cpu:'<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+ disk:'<ellipse cx="12" cy="6.5" rx="7" ry="2.5"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
+ note:'<path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.5V8.5h5M9 13h7M9 16.5h5"/>',
+ pr:'<circle cx="6.5" cy="6" r="2"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/><path d="M6.5 8v8M17.5 16V10a3 3 0 0 0-3-3H12M14 4.5L11.5 7 14 9.5"/>',
+ card:'<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 10h8M8 14h5"/>',
+ ext:'<path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/>',
+ send:'<path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/>',
+ hist:'<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5M12 8v4l2.5 1.5"/>',
+ more:'<circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/>',
+ eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+ archive:'<rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5"/><path d="M5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+ globe:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/>',
+ bell:'<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5h4"/>',
+ code:'<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 5l-3 14"/>',
+ spark:'<path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z"/>'
+};
+const ic=(n,c)=>`<svg class="ic ${c||''}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+/* -------- shell -------- */
+const GROUPS=[
+ [null,[['','Home','home']]],
+ ['Run',[['work','Work','work'],['automations','Automations','flow'],['schedule','Schedule','cal']]],
+ ['Manage',[['tools','Tools','tools'],['health','Health','health'],['settings','Settings','settings']]]];
+const bp=()=>innerWidth<600?'p':innerWidth<1280?'t':'d';
+const railOn=()=>bp()=='t'?S.rail!='expanded':(S.rail=='closed');
+// Matches vsf agents status: what is over a week old is folded away and not counted.
+const isOld=x=>x.kind!='box'&&!!x.at&&Date.now()-Date.parse(x.at)>7*864e5;
+const needCount=()=>ST?ST.needsYou.filter(x=>!isOld(x)).length:0;
+function chrome(r){
+  const n=needCount(),rail=railOn(),host=ST?ST.host:'',ver=ST?ST.version:'';
+  $('#app').className='app'+(rail?' rail':bp()=='t'?' ovl':'');
+  const nav=GROUPS.map(([g,items])=>`<div class="grp">${g&&!rail?`<div class="glabel">${g}</div>`:''}${items.map(([h,l,i])=>`<a href="#/${h}" class="ni ${r===h?'on':''}" ${rail?`title="${l}"`:''}>${ic(i)}${rail?'':`<span>${l}</span>`}${!rail&&h===''&&n?`<em class="cnt">${n}</em>`:''}${rail&&h===''&&n?'<span class="pip"></span>':''}</a>`).join('')}</div>`).join('');
+  $('#side').innerHTML=`<div class="ovlbg" data-act="rail"></div><a class="brand" href="#/"><span class="mark">v</span>${rail?'':'<b>vsf</b>'}</a>${nav}<div class="sgap"></div>
+  <div class="sfoot"><div class="who"><span class="av">${esc((host||'v')[0].toUpperCase())}</span>${rail?'':`<div class="n">${esc(host)}<small>vsf ${esc(ver)}</small></div>`}${rail?'':`<button class="iconbtn" data-act="rail" aria-label="Collapse the sidebar" title="Collapse">${ic('panel')}</button>`}</div>${rail?`<button class="iconbtn" data-act="rail" aria-label="Expand the sidebar" title="Expand">${ic('panel')}</button>`:''}</div>`;
+  $('#top').innerHTML=`<a class="brand" href="#/"><span class="mark">v</span></a><span class="topn">${esc(host||'vsf')}</span>`;
+  const T=[['','Home','home'],['work','Work','work'],['automations','Flows','flow'],['tools','Tools','tools']];
+  $('#tabs').innerHTML=T.map(([h,l,i])=>`<a href="#/${h}" class="${r===h?'on':''}">${ic(i)}${l}${h==''&&n?`<em class="cnt">${n}</em>`:''}</a>`).join('')+`<button data-act="moresheet" class="${['schedule','health','settings'].includes(r)?'on':''}">${ic('more')}More</button>`;
+}
+/* -------- shared pieces -------- */
+const head=(title,sub,actions)=>`<div class="head"><div><h1>${title}</h1><p class="sub">${sub}</p></div><div class="hacts">${actions||''}</div></div>`;
+const stats=a=>`<div class="stats">${a.map(([l,v,i,t,h])=>`<${h?`a href="${h}"`:'div'} class="card stat"><div class="l">${l}</div><div class="v">${v}</div>${ic(i,'t-'+(t||'mute'))}</${h?'a':'div'}>`).join('')}</div>`;
+const startBtn=()=>wfNames().length?`<button class="btn primary" data-act="runpick">Start a run</button>`:'';
+const filterBar=(ph,chips,extra,count)=>`<div class="fbar"><label class="search">${ic('search')}<input id="q" type="search" placeholder="${ph}" value="${esc(S.q)}" aria-label="${ph}" autocomplete="off"><kbd>/</kbd></label>${chips}${extra||''}<span class="count">${count}</span></div>`;
+const dhead=(back,title,pills,meta,prim,rest)=>`<div class="dhead"><a class="back" href="${back}" aria-label="Back">${ic('back')}</a><div class="mn"><div class="dtitle"><h1>${title}</h1>${pills||''}</div><div class="dmeta">${meta||''}</div></div><div class="hacts">${prim||''}${rest?`<span class="dsec">${rest}</span><span class="dmorewrap"><button class="btn dmore" data-act="dmore" aria-haspopup="menu" aria-expanded="${S.dmore}">${ic('more')}More</button>${S.dmore?`<div class="menu" role="menu">${rest}</div>`:''}</span>`:''}</div></div>`;
+const busy=k=>S.busy.has(k)?' aria-busy="true" disabled':'';
+const extLink=(u,label,cls)=>safeUrl(u)?`<a class="${cls||'btn sm'}" href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${label}</a>`:'';
+const notices=()=>{
+  if(!ST)return '';
+  const out=[];
+  if(OFFLINE)out.push(`<div class="notice">${ic('alert')}<p>Lost contact with vsf serve. Trying again.</p></div>`);
+  for(const [k,v] of Object.entries(ST.errors||{}))out.push(`<div class="notice">${ic('alert')}<p><b>${esc(k)}</b>: ${esc(v)}</p><a href="#/health">Health</a></div>`);
+  return out.join('');
+};
+const noAgents=()=>`<section class="card"><div class="empty"><b>Agents is not added.</b><br>Add it from the terminal with <code>vsf add agents</code>, or on the <a href="#/tools/agents">Tools</a> page.</div></section>`;
+/* -------- Home -------- */
+function needRow(it){
+  const run=it.stamp&&it.kind=='card'?`<a href="#/work/${enc(it.id)}/${enc(it.stamp)}">${esc(it.id)}</a>`:it.kind=='job'?`<a href="#/automations/${enc(it.workflow||it.id)}">${esc(it.id)}</a>`:`<b>${esc(it.title&&it.kind=='box'?it.title:it.id)}</b>`;
+  const tag=it.kind=='box'?(it.until?pill('fail','On hold'):pill('fail','Needs a fix')):(it.state=='stuck'?pill(tone('parked')||'warn','Stuck'):pill('fail','Failed'));
+  const title=it.kind=='box'?'':it.title?`<span class="ti">${esc(it.title)}</span>`:'';
+  const when=it.until?` Until ${esc(dayName(it.until)+' '+clock(it.until))}.`:it.at?' '+esc(cap(rel(it.at)))+'.':'';
+  let acts='';
+  if(it.kind=='card')acts=`${extLink(it.prUrl,'Open PR')}<button class="btn sm" data-act="retry" data-card="${esc(it.id)}"${cmdAttr('vsf agents retry '+it.id)}${busy('retry'+it.id)}>Retry</button>`;
+  else if(it.kind=='job')acts=`<button class="btn sm" data-act="runwf" data-name="${esc(it.workflow||it.id)}"${cmdAttr('vsf agents run --workflow '+(it.workflow||it.id))}${busy('run'+(it.workflow||it.id))}>Run now</button>`;
+  else acts=`<a class="btn sm text" href="#/health">Details</a>`;
+  if(it.kind!='box'&&ST.caps.dismiss)acts+=`<button class="btn sm text" data-act="dismiss" data-id="${esc(it.id)}"${cmdAttr('vsf agents dismiss '+it.id)}${busy('dismiss'+it.id)}>Dismiss</button>`;
+  return `<div class="nrow"><div class="mn"><div class="l1">${run}${title}${tag}</div><div class="l2">${esc(it.reason)}${when}</div></div><div class="acts">${acts}</div></div>`;
+}
+const cardsMeta=cs=>{const st=cs.filter(c=>c.state=='stuck').length,fl=cs.length-st;return [st?st+' stuck':'',fl||!st?fl+' failed':''].filter(Boolean).join(', ')};
+function home(){
+  if(!ST)return '';
+  const items=ST.needsYou,a=ST.agents;
+  const fresh=items.filter(x=>!isOld(x)),oldies=items.filter(isOld),n=fresh.length;
+  const word=!hasAgents()?'Agents is not added.':n==0?(oldies.length?'Nothing new needs you.':'All clear.'):n==1?'One thing needs you.':n+' things need you.';
+  const live=a?(a.running&&a.running.length?a.running:a.current&&a.current.card?[a.current]:[]):[];
+  const nx=ST.schedule.find(e=>Date.parse(e.at)>Date.now());
+  const sub=[ST.host,live.length?live.map(x=>x.card).join(', ')+' running':'nothing running',nx?`next: ${nx.workflow} ${dayName(nx.at)=='Today'?'':dayName(nx.at)+' '}${hm(nx.at)}`:'',a?'runner '+a.runner:''].filter(Boolean).join(' · ');
+  const grp=(t,rows,extra)=>rows?`<section class="card"><div class="ch"><h2>${t}</h2>${extra||''}</div>${rows}</section>`:'';
+  const vis=S.showOld?items:fresh;
+  const box=vis.filter(x=>x.kind=='box'),cards=vis.filter(x=>x.kind=='card'),jobs=vis.filter(x=>x.kind=='job');
+  const foot=oldies.length?`<div class="foot"><span>${oldies.length} more from over a week ago, still open.</span><span class="facts"><button class="btn sm text" data-act="toggleold">${S.showOld?'Hide':'Show'}</button>${ST.caps.dismiss?`<button class="btn sm text" data-act="dismissold" data-n="${oldies.length}"${cmdAttr('vsf agents dismiss --older 7d')}${busy('dismissold')}>Dismiss those</button>`:''}</span></div>`:'';
+  const workCard=cards.length||oldies.length?`<section class="card"><div class="ch"><h2>Work</h2><span class="meta">${cardsMeta(cards)}</span></div>${cards.map(needRow).join('')}${foot}</section>`:'';
+  let body;
+  if(!hasAgents())body=noAgents();
+  else if(items.length)body=grp('Box',box.map(needRow).join(''))+workCard+grp('Automations',jobs.map(needRow).join(''));
+  else body=`<section class="card"><div class="empty"><b>Nothing needs you.</b><br>Problems show up here the moment they happen. Everything else lives in Work, Schedule and Health.</div></section>`;
+  return `${head(word,esc(sub))}${notices()}<div class="attn">${body}</div>`;
+}
+/* -------- Work -------- */
+const fmatch=(r,f)=>{const o=r.record.outcome;return f=='all'||(f=='needs'&&needs(o))||(f=='running'&&o=='running')||(f=='done'&&(o=='verified'||o=='done'))||(f=='failed'&&o=='failed')};
+const took=c=>c.outcome=='running'?dur(c.startedAt):dur(c.startedAt,c.endedAt||(c.steps[c.steps.length-1]||{}).endedAt);
+const runHref=r=>`#/work/${enc(r.card)}/${enc(r.stamp)}`;
+function work(){
+  if(!ST)return '';
+  const all=runs();
+  const cnt=f=>all.filter(r=>fmatch(r,f)).length;
+  const q=S.q.toLowerCase();
+  const list=all.filter(r=>fmatch(r,S.filter)&&(S.wf=='all'||r.record.workflow==S.wf)&&(!q||(r.card+' '+r.record.title+' '+r.record.workflow).toLowerCase().includes(q)));
+  const spent=all.reduce((s,r)=>s+(r.record.costUsd||0),0);
+  const wfs=[...new Set(all.map(r=>r.record.workflow))].sort();
+  const chips=`<div class="segs" role="group" aria-label="Status">${[['all','All'],['running','Running'],['needs','Stuck or failed'],['done','Done'],['failed','Failed']].map(([k,l])=>`<button data-filter="${k}" aria-pressed="${S.filter==k}">${l}</button>`).join('')}</div>`;
+  const sel=`<select class="sel" id="wfsel" aria-label="Automation"><option value="all">All automations</option>${wfs.map(w=>`<option ${S.wf==w?'selected':''} value="${esc(w)}">${esc(w)}</option>`).join('')}</select>`;
+  const rows=list.map(r=>{const c=r.record,t=took(c),h=runHref(r);
+    return `<tr data-href="${h}"><td class="c-main"><a class="id" href="${h}">${esc(r.card)}</a><span class="tt">${esc(c.title)}</span><span class="mm"><span>${esc(c.workflow)} · ${t}</span><span class="mm-b"> · ${esc(dayName(c.startedAt))} ${clock(c.startedAt)}</span></span></td><td class="lo-hide">${esc(c.workflow)}</td><td class="m-hide">${esc(dayName(c.startedAt))} ${clock(c.startedAt)}</td><td class="lo-hide num">${t}</td><td class="c-status">${outPill(c.outcome)}</td></tr>`}).join('');
+  return `${head('Work','Everything the runner did, newest first.',startBtn())}${notices()}
+  ${hasAgents()?'':noAgents()}
+  ${stats([['Runs',all.length,'work','mute'],['Done',cnt('done'),'check','ok'],['Stuck or failed',cnt('needs'),'alert',cnt('needs')?'warn':'ok'],['Spent',money(spent),'coin','mute']])}
+  ${filterBar('Search runs',chips,sel,plural(list.length,'run'))}
+  <div class="card tcard">${list.length?`<table class="tbl"><thead><tr><th>Run</th><th class="lo-hide">Automation</th><th class="m-hide">Started</th><th class="lo-hide">Took</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`:'<p class="empty">No runs match.</p>'}</div>`;
+}
+/* -------- Run detail -------- */
+function stages(c){
+  const out=[];
+  c.steps.forEach(s=>{let g=out.find(x=>x.id==s.step);if(!g){g={id:s.step,label:(s.label||s.step).replace(/\s*\d+$/,''),items:[]};out.push(g)}g.items.push(s)});
+  out.forEach(g=>{const l=g.items[g.items.length-1];g.state=l.result=='running'||!l.result?'now':l.result=='failed'?'fail':l.result=='FIX'?'warn':'done'});
+  if(c.prUrl)out.push({id:'pr',label:'Pull request',items:[],state:'done'});
+  return out;
+}
+const tidy=t=>(t||'').replace(/\*\*|`/g,'').replace(/^#+\s*/gm,'').replace(/\s+/g,' ').trim().slice(0,400);
+function nextStep(c){
+  if(c.outcome=='parked'&&c.prUrl)return 'Open the pull request, fix what the checks flagged, then retry.';
+  if(c.outcome=='parked')return 'Retry to start again. If it stops the same way, read the last log.';
+  if(c.outcome=='failed'&&/OAuth/.test(c.reason||''))return 'Log in to Claude on this machine first, then retry.';
+  if(c.outcome=='failed'&&c.prUrl)return 'The pull request is open. Check what the merge gate wants, then retry.';
+  if(c.outcome=='failed')return 'Retry is safe. Nothing was left half done.';
+  return '';
+}
+function runDetail(card,stamp){
+  const k=card+'/'+(stamp||''),d=S.det[k];
+  const back='#/work';
+  if(!d||(d.loading&&!d.data))return `${dhead(back,esc(card))}<p class="muted">Loading the run.</p>`;
+  if(!d.data)return `${dhead(back,esc(card))}<p class="muted">${esc(d.err||'That run is gone.')}</p>`;
+  const r=d.data,c=r.record,running=c.outcome=='running';
+  const st=stages(c);
+  const steps=c.steps||[];
+  const cost=c.usage&&c.usage.costUsd||steps.reduce((t,x)=>t+(x.usage&&x.usage.costUsd||0),0);
+  const onHome=ST&&ST.needsYou.some(x=>x.id==card);
+  const retryable=needs(c.outcome)&&c.source!='cron';
+  const prim=running?`<button class="btn danger" data-act="cancel" data-card="${esc(card)}"${cmdAttr('vsf agents cancel '+card)}${busy('cancel'+card)}>Cancel run</button>`:retryable?`<button class="btn primary" data-act="retry" data-card="${esc(card)}"${cmdAttr('vsf agents retry '+card)}${busy('retry'+card)}>Retry</button>`:'';
+  const runNow=running?'':c.source=='cron'?`<button class="btn text" data-act="runwf" data-name="${esc(c.workflow)}"${cmdAttr('vsf agents run --workflow '+c.workflow)}${busy('run'+c.workflow)}>Run now</button>`:`<button class="btn text" data-act="runcard" data-card="${esc(card)}"${cmdAttr('vsf agents run '+card)}${busy('runcard'+card)}>Run now</button>`;
+  const rest=extLink(c.prUrl,'Open pull request','btn text')+extLink(c.url,'Open card','btn text')+runNow+(onHome&&ST.caps.dismiss?`<button class="btn text" data-act="dismiss" data-id="${esc(card)}"${cmdAttr('vsf agents dismiss '+card)}${busy('dismiss'+card)}>Dismiss</button>`:'');
+  const t=took(c);
+  const meta=`${esc(c.title)} · ${esc(c.workflow)} · Started ${esc(dayName(c.startedAt))} ${clock(c.startedAt)} · ${running?'running for ':'took '}${t}${cost?' · '+money(cost):''}`;
+  let curI=st.findIndex(g=>g.state!='done');if(curI<0)curI=st.length-1;
+  const stepper=`<div class="card stepper" aria-label="Steps">${st.map((g,i)=>{
+    const n=g.items.length;
+    const inner=g.state=='done'?ic('check'):g.state=='fail'?ic('plus').replace('<path','<path transform="rotate(45 12 12)"'):g.state=='warn'?'!':(i+1);
+    return (i?'<span class="sline"></span>':'')+`<span class="st ${g.state}${i==curI?' cur':''}"><span class="c">${inner}</span><span class="sl">${esc(g.label)}${n>1?`<small>${n} rounds</small>`:''}</span></span>`}).join('')}</div>`;
+  const reason=c.reason?esc(plainJs(c.reason)):running?'Running for '+t+'.':c.outcome=='verified'||c.outcome=='done'?'Finished and checked.':'';
+  const lastSum=steps.length?tidy(steps[steps.length-1].summary):'';
+  const summary=`<section class="card"><div class="ch"><h2>Summary</h2>${outPill(c.outcome)}</div><div class="cb"><p style="margin:0">${reason}</p>${lastSum?`<p class="muted" style="margin:10px 0 0">${esc(lastSum)}</p>`:''}${nextStep(c)?`<div class="nextbox">${ic('spark')}<div><div class="lbl">What to do next</div>${esc(nextStep(c))}</div></div>`:''}${c.reason?`<p class="meta" style="margin:12px 0 0">${esc(c.reason)}</p>`:''}</div></section>`;
+  const seen={};const counts={};steps.forEach(s=>counts[s.step]=(counts[s.step]||0)+1);
+  const stepsCard=`<section class="card"><div class="ch"><h2>Steps</h2><span class="meta">${plural(steps.length,'step')}</span></div>${steps.length?steps.map((s,i)=>{seen[s.step]=(seen[s.step]||0)+1;const live=!s.result||s.result=='running';const tn=tone(s.result)||'';const ok=k+'#'+i;const isOpen=ok in S.open?S.open[ok]:(live||i==steps.length-1);
+    return `<details class="steprow" data-ok="${esc(ok)}" ${isOpen?'open':''}><summary><span class="sr1"><b>${esc((s.label||s.step).replace(/\s*\d+$/,''))}</b>${counts[s.step]>1?`<span class="meta">round ${seen[s.step]} of ${counts[s.step]}</span>`:''}${pill(tn,RES[s.result]||s.result||'Running')}</span><span class="tm">${clock(s.startedAt)}${s.endedAt?', '+dur(s.startedAt,s.endedAt):''}${s.usage&&s.usage.costUsd?', '+money(s.usage.costUsd):''}</span></summary><div class="body">${esc(tidy(s.summary))||'No summary.'}</div></details>`}).join(''):'<div class="cb muted">No steps yet.</div>'}</section>`;
+  const files=r.logs||[];
+  const sel=S.logSel[k]||files[files.length-1];
+  const logBody=sel?(S.logText[k+'|'+sel]??'Loading the log.'):'';
+  const logCard=`<section class="card"><div class="ch"><h2>Log</h2>${files.length?`<span class="meta">${running?'Live, ':''}last 400 lines</span>`:''}</div><div class="cb">${files.length?`<label class="meta" style="display:block;margin:0 0 10px">Step log <select class="sel" id="logsel" data-k="${esc(k)}" data-card="${esc(card)}" data-stamp="${esc(r.stamp)}" style="margin-left:6px">${files.map(f=>`<option ${f==sel?'selected':''} value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label><pre class="log">${esc(logBody)}</pre>`:'<span class="muted">No step logs for this run.</span>'}</div></section>`;
+  let pr;
+  if(safeUrl(c.prUrl)){const m=c.prUrl.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/)||[];pr=`<section class="card"><div class="ch"><h2>Pull request</h2></div><div class="cb"><div style="display:flex;gap:10px;align-items:center">${ic('pr')}<div><b>${m[2]?'#'+esc(m[2]):'Pull request'}</b><div class="meta">${esc(m[1]||c.prUrl)}</div></div></div>${extLink(c.prUrl,'Open on GitHub '+ic('ext','sm'),'btn sm" style="margin-top:14px')}</div></section>`}
+  else pr=`<section class="card"><div class="ch"><h2>Pull request</h2></div><div class="cb muted">No pull request for this run.</div></section>`;
+  const cardc=`<section class="card"><div class="ch"><h2>Card</h2></div><div class="cb"><div style="display:flex;gap:10px;align-items:flex-start">${ic('card')}<div><b>${esc(c.card||card)}</b><div>${esc(c.title)}</div><div class="meta">${esc(SRC[c.source]||c.source||'')}</div></div></div>${r.labels&&r.labels.length?`<div class="flow" style="margin-top:10px">${r.labels.map(l=>`<span class="chip-c">${esc(l)}</span>`).join('')}</div>`:''}${extLink(c.url,'Open card '+ic('ext','sm'),'btn sm" style="margin-top:14px')}</div></section>`;
+  const details=`<section class="card"><div class="ch"><h2>Details</h2></div><div class="cb"><dl class="kvl"><dt>Automation</dt><dd><a href="#/automations/${enc(c.workflow)}">${esc(c.workflow)}</a></dd>${c.source?`<dt>Started by</dt><dd>${esc(c.source=='cron'?'Schedule':SRC[c.source]?'A '+SRC[c.source]+' card':c.source)}</dd>`:''}<dt>Started</dt><dd>${esc(dayName(c.startedAt))} ${clock(c.startedAt)}</dd><dt>Took</dt><dd>${t}</dd>${cost?`<dt>Cost</dt><dd>${money(cost)}</dd>`:''}${r.runs>1?`<dt>Runs of this card</dt><dd>${r.runs}</dd>`:''}${c.usage&&c.usage.models&&c.usage.models.length?`<dt>Models</dt><dd>${esc(c.usage.models.join(', '))}</dd>`:''}</dl></div></section>`;
+  return `${dhead(back,esc(card),outPill(c.outcome)+(c.source?pill('plain',SRC[c.source]||c.source):''),meta,prim,rest)}${d.err?`<div class="notice">${ic('alert')}<p>${esc(d.err)}</p></div>`:''}
+  ${stepper}<div class="cols"><div class="stack">${summary}${stepsCard}${logCard}</div><div class="stack">${pr}${cardc}${details}</div></div>`;
+}
+// A reason in plain words, for the few cases the server did not already word.
+function plainJs(r){
+  let m;r=r||'';
+  if(/without a RESULT line/.test(r))return 'The agent stopped without saying if it finished.';
+  if((m=r.match(/after (\d+) dev rounds/)))return 'Tests still failed after '+m[1]+' tries. The work is in a pull request.';
+  if(/OAuth session expired/.test(r))return 'The Claude login had expired. Log in again, then retry.';
+  if(/process ended before/.test(r))return 'The run was cut off before it finished.';
+  if((m=r.match(/The (\w[\w ]*) step failed: exit (\w+)/)))return m[1]=='Merge'?'The merge check did not pass. The pull request is open.':m[2]=='null'?'The '+m[1].toLowerCase()+' step was cut off.':'The '+m[1].toLowerCase()+' step failed.';
+  const f=r.split('.')[0].trim();return f?f+'.':r;
+}
+
+/* -------- Automations (read only) -------- */
+const flowChips=w=>`<div class="flow">${w.flow.nodes.map(n=>`<span class="chip-c">${esc(n.label)}</span>`).join('')}</div>`;
+const lastOf=w=>w.latest?{o:w.latest.outcome,at:w.latest.startedAt}:null;
+function automations(){
+  if(!ST)return '';
+  const q=S.q.toLowerCase();
+  const list=ST.workflows.filter(w=>!q||(w.name+' '+w.triggers.join(' ')).toLowerCase().includes(q));
+  const rows=list.map(w=>{const l=lastOf(w),h='#/automations/'+enc(w.name);return `<tr data-href="${h}"><td class="c-main"><a class="id" href="${h}">${esc(w.name)}</a><span class="tt">${esc(w.triggers[0]||'')}</span><span class="mm"><span>${plural(w.flow.nodes.length,'step')}</span><span class="mm-b">${l?' · '+esc(RES[l.o]||l.o)+' '+rel(l.at):''}</span></span></td><td class="lo-hide">${flowChips(w)}</td><td class="m-hide">${l?outPill(l.o)+` <span class="meta">${rel(l.at)}</span>`:'<span class="meta">Not run yet</span>'}</td></tr>`}).join('');
+  return `${head('Automations',`${plural(ST.workflows.length,'automation')}. Each one is a trigger and a few steps. This page only shows them.`)}${notices()}
+  ${hasAgents()?'':noAgents()}
+  ${filterBar('Search automations','','',plural(list.length,'automation'))}
+  <div class="card tcard">${list.length?`<table class="tbl"><thead><tr><th>Automation</th><th class="lo-hide">Steps</th><th class="m-hide">Last run</th></tr></thead><tbody>${rows}</tbody></table>`:'<p class="empty">No automations match.</p>'}</div>`;
+}
+// A step's state in the newest run of the workflow: its last result and how many rounds.
+function stepState(w,id){
+  const l=w.latest;if(!l)return null;
+  const mine=l.steps.filter(s=>s.step==id);
+  if(!mine.length)return null;
+  const last=mine[mine.length-1];
+  return {result:last.result||'running',rounds:mine.length};
+}
+const trunc=(s,n)=>s.length>n?s.slice(0,n-1)+'...':s;
+function flowSvg(w,uid){
+  const NW=200,NH=54,GAP=30,X=10,TOPPAD=8;
+  const wrap=(t,n)=>{const out=[];let cur='';t.split(' ').forEach(x=>{if(cur&&(cur+' '+x).length>n){out.push(cur);cur=x}else cur=cur?cur+' '+x:x});if(cur)out.push(cur);return out};
+  let trig=(w.triggers.length?w.triggers.slice(0,2):['Started by hand']).flatMap(t=>wrap(t,30));
+  const moreN=Math.max(0,w.triggers.length-2);
+  if(trig.length>5)trig=trig.slice(0,5);
+  if(moreN)trig.push('and '+moreN+' more');
+  const TH=Math.max(40,18+trig.length*16);
+  const nodes=w.flow.nodes;
+  const ys=[TOPPAD+TH+GAP];nodes.forEach((n,i)=>{if(i)ys.push(ys[i-1]+NH+GAP)});
+  const H=(nodes.length?ys[nodes.length-1]+NH:TOPPAD+TH)+TOPPAD;
+  const right=X+NW;
+  // Loops are drawn from the right edge of the verdict step back to the step it sends work to.
+  const loops=w.flow.loops.map((l,i)=>{let depth=0;w.flow.loops.forEach((o,j)=>{if(j<i&&!(o.to>l.from||o.from<l.to))depth++});return {...l,depth}});
+  const maxDepth=loops.reduce((m,l)=>Math.max(m,l.depth),0);
+  const W=X+NW+30+maxDepth*16+96;
+  let s=`<svg class="flowsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Flow of ${esc(w.name)}: ${esc(trig[0])}, then ${nodes.map(n=>esc(n.label)).join(', then ')}"><defs><marker id="ar${uid}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="ah"/></marker><marker id="al${uid}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" class="ahl"/></marker></defs>`;
+  // trigger
+  s+=`<g class="fn trig"><rect x="${X}" y="${TOPPAD}" width="${NW}" height="${TH}" rx="${Math.min(20,TH/2)}"/>`+trig.map((t,i)=>`<text class="t2" x="${X+NW/2}" y="${TOPPAD+TH/2-(trig.length-1)*8+4+i*16}" text-anchor="middle">${esc(t)}</text>`).join('')+`</g>`;
+  if(nodes.length)s+=`<path class="fe" d="M${X+NW/2} ${TOPPAD+TH} V${ys[0]-2}" marker-end="url(#ar${uid})"/>`;
+  nodes.forEach((n,i)=>{
+    const y=ys[i],st=stepState(w,n.id),t=st?tone(st.result):'';
+    const label=RES[st&&st.result]||(st&&st.result)||'';
+    const chip=st?(label+(st.rounds>1?' x'+st.rounds:'')):'';
+    s+=`<g class="fn ${t}"><rect x="${X}" y="${y}" width="${NW}" height="${NH}" rx="9"/><text class="t1" x="${X+12}" y="${y+22}">${esc(trunc(n.label,st?14:24))}</text>`;
+    if(chip)s+=`<text class="chip ${t}" x="${X+NW-12}" y="${y+22}" text-anchor="end">${esc(chip)}</text>`;
+    s+=`<text class="t2" x="${X+12}" y="${y+41}">${esc(trunc(n.hint||'',34))}</text><title>${esc(n.label+(n.hint?': '+n.hint:''))}</title></g>`;
+    if(i<nodes.length-1)s+=`<path class="fe" d="M${X+NW/2} ${y+NH} V${ys[i+1]-2}" marker-end="url(#ar${uid})"/>`;
+  });
+  loops.forEach(l=>{
+    const y1=ys[l.from]+NH/2,y2=ys[l.to]+NH/2,off=30+l.depth*16,mid=(y1+y2)/2;
+    s+=`<path class="fe loop" d="M${right} ${y1} C${right+off*1.35} ${y1} ${right+off*1.35} ${y2} ${right+2} ${y2}" marker-end="url(#al${uid})"/>`;
+    s+=`<text class="lt" x="${right+off*1.0+10}" y="${mid-2}">changes</text><text class="lt" x="${right+off*1.0+10}" y="${mid+12}">needed</text><text class="lt s" x="${right+off*1.0+10}" y="${mid+26}">up to ${w.maxRounds} ${w.maxRounds==1?'round':'rounds'}</text>`;
+  });
+  return s+'</svg>';
+}
+let FLOWID=0;
+function wfDetail(name){
+  const w=ST&&ST.workflows.find(x=>x.name==name);
+  if(!w)return `${dhead('#/automations',esc(name))}<p class="muted">${ST?'No automation with that name.':'Loading.'}</p>`;
+  const l=lastOf(w);
+  const runsOf=runs().filter(r=>r.record.workflow==name).slice(0,6);
+  const job=ST.agents&&ST.agents.jobs&&ST.agents.jobs.find(j=>j.workflow==name);
+  const flow=`<section class="card"><div class="ch"><h2>Flow</h2><span class="meta">${w.latest?`Latest run: <a href="${runHref(w.latest)}">${esc(w.latest.card)}</a>, ${rel(w.latest.startedAt)}`:'No runs yet'}</span></div><div class="cb">${flowSvg(w,++FLOWID)}</div></section>`;
+  const stepsCard=`<section class="card"><div class="ch"><h2>Steps</h2><span class="meta">${plural(w.flow.nodes.length,'step')}</span></div>${w.flow.nodes.map((n,i)=>{const st=stepState(w,n.id);return `<div class="astep"><span class="no">${i+1}</span><div><div class="nm">${esc(n.label)}</div><div class="meta">${esc(n.hint||'No description.')}</div></div>${st?`<span style="margin-left:auto">${pill(tone(st.result)||'',RES[st.result]||st.result)}</span>`:''}</div>`}).join('')}${w.flow.loops.length?`<div class="foot"><span>${w.flow.loops.map(x=>`${esc(w.flow.nodes[x.from].label)} sends work back to ${esc(w.flow.nodes[x.to].label)}`).join('. ')}, up to ${plural(w.maxRounds,'round')} before the card is parked.</span></div>`:''}</section>`;
+  const trig=`<section class="card"><div class="ch"><h2>Trigger</h2></div><div class="cb">${w.triggers.length?w.triggers.map(t=>`<div style="display:flex;gap:10px;margin-bottom:8px">${ic(/^(Every|Weekdays|Schedule|[A-Z][a-z]+days)/.test(t)?'clock':'card')}<div>${esc(t)}</div></div>`).join(''):'<span class="muted">Started by hand only.</span>'}</div></section>`;
+  const recent=`<section class="card"><div class="ch"><h2>Recent runs</h2></div>${runsOf.length?runsOf.map(r=>`<a class="lrow" href="${runHref(r)}" style="text-decoration:none"><span class="g"><b>${esc(r.card)}</b> <span class="muted">${esc(r.record.title)}</span></span>${outPill(r.record.outcome)}</a>`).join(''):job&&job.last?`<div class="cb muted">${esc(job.last.summary||job.last.reason||'Ran.')} ${rel(job.last.at)}.</div>`:'<div class="cb muted">No runs yet.</div>'}</section>`;
+  const info=`<section class="card"><div class="ch"><h2>Details</h2></div><div class="cb"><dl class="kvl"><dt>Project</dt><dd>${esc(w.project)}</dd><dt>Last run</dt><dd>${l?rel(l.at):'Never'}</dd><dt>Steps</dt><dd>${w.flow.nodes.length}</dd><dt>Max rounds</dt><dd>${w.maxRounds}</dd></dl></div></section>`;
+  return `${dhead('#/automations',esc(name),'',esc(w.triggers[0]||''))}${notices()}<div class="cols"><div class="stack">${flow}${stepsCard}</div><div class="stack">${trig}${info}${recent}</div></div>`;
+}
+/* -------- Schedule -------- */
+const tzDiff=()=>!!(ST&&ST.timeZone&&ST.timeZone!=Intl.DateTimeFormat().resolvedOptions().timeZone);
+const boxClock=t=>{const p=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:ST.timeZone,timeZoneName:'short'}).formatToParts(new Date(t));const g=k=>(p.find(x=>x.type==k)||{}).value||'';return g('hour')+':'+g('minute')+' '+g('timeZoneName')};
+const hm=t=>tzDiff()?boxClock(t):clock(t);
+const dayLabel=t=>new Date(t).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'});
+function schedule(){
+  if(!ST)return '';
+  const now=Date.now(),a=ST.agents,jobs=(a&&a.jobs)||[];
+  const startOf=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
+  const today0=startOf(new Date()),day=i=>today0+i*864e5;
+  const inDay=(e,i)=>{const t=Date.parse(e.at);return t>=day(i)&&t<day(i+1)};
+  const ev=ST.schedule;
+  const tl=ev.filter(e=>inDay(e,0)||inDay(e,1));
+  let html='',marked=false,lastDay=-1;
+  const nowRow=`<div class="nowrow"><span class="tm">${hm(now)}</span><span>Now</span><span class="ln"></span></div>`;
+  tl.forEach(e=>{
+    const t=Date.parse(e.at),di=inDay(e,0)?0:1;
+    if(di!=lastDay){lastDay=di;if(di==1&&!marked){html+=nowRow;marked=true}html+=`<div class="daylbl">${di==0?'Today, ':'Tomorrow, '}${esc(dayLabel(t))}</div>`}
+    if(!marked&&t>=now){html+=nowRow;marked=true}
+    const past=t<now;
+    html+=`<div class="te"><span class="tm">${hm(t)}</span><span class="dot ${past?'ok':''}"></span><div class="g"><a href="#/automations/${enc(e.workflow)}">${esc(e.workflow)}</a><div class="meta">${esc((e.task||'').split('\n')[0])}</div></div>${past?pill('plain','Earlier'):pill('plain','Upcoming')}</div>`;
+  });
+  if(!marked&&tl.length)html+=nowRow;
+  const week=[];for(let i=0;i<7;i++)week.push({i,list:ev.filter(e=>inDay(e,i))});
+  const failedToday=jobs.reduce((n,j)=>n+(j.today?j.today.failed:0),0);
+  const todayN=ev.filter(e=>inDay(e,0)).length,weekN=week.reduce((n,d)=>n+d.list.length,0);
+  return `${head('Schedule','What runs today and over the next 7 days. '+(tzDiff()?'Times are in the box time zone ('+ST.timeZone+'), not your device\'s, because schedules fire in it.':'Times are in your device time zone, the same as the box.'),startBtn())}${notices()}
+  ${hasAgents()?'':noAgents()}
+  ${stats([['Today',todayN,'cal','mute'],['Failed today',failedToday,'alert',failedToday?'fail':'ok'],['Next 7 days',weekN,'clock','mute'],['Scheduled automations',jobs.length,'flow','mute']])}
+  <div class="cols"><section class="card"><div class="ch"><h2>Timeline</h2><span class="meta">Today and tomorrow</span></div>${tl.length?`<div class="tline">${html}</div>`:'<p class="empty">Nothing is scheduled.</p>'}</section>
+  <div class="stack"><section class="card"><div class="ch"><h2>This week</h2></div>${week.map(d=>`<div class="wk"><div class="d">${esc(new Date(day(d.i)+36e5).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}))}<span>${d.list.length?plural(d.list.length,'job'):'Nothing'}</span></div>${d.list.map(e=>`<div class="j"><b>${hm(e.at)}</b>${esc(e.workflow)}</div>`).join('')}</div>`).join('')}</section>
+  ${jobs.length?`<section class="card"><div class="ch"><h2>Jobs</h2></div>${jobs.map(j=>`<div class="lrow"><span class="g"><a href="#/automations/${enc(j.workflow)}"><b>${esc(j.workflow)}</b></a><div class="meta">${j.last?'Last ran '+rel(j.last.at):'Never ran'}${j.lastOkAt?', last worked '+rel(j.lastOkAt):''}</div></span>${j.last?outPill(j.last.outcome):''}</div>`).join('')}</section>`:''}</div></div>`;
+}
+/* -------- Health -------- */
+const bar=(p,cls)=>`<div class="bar ${cls||''}"><i style="width:${Math.max(0,Math.min(100,p))}%"></i></div>`;
+function health(){
+  if(!ST)return '';
+  const cs=ST.checks,a=ST.agents,w=a&&a.window;
+  const ok=cs?cs.filter(c=>c.status=='ok').length:0;
+  const util=w&&typeof w.utilization=='number'?Math.round(w.utilization):null;
+  const rows=cs?cs.map(c=>`<div class="hrow">${ic(c.status=='ok'?'check':'alert','t '+(c.status=='ok'?'t-ok':c.status=='fail'?'t-fail':'t-warn'))}<div class="mn"><b>${esc(c.name)}</b><div class="meta">${esc(c.detail)}</div></div>${pill(c.status=='ok'?'ok':c.status=='fail'?'fail':'warn',c.status=='ok'?'Good':c.status=='fail'?'Failing':'Check')}${c.fix&&c.status!='ok'?`<button class="btn sm" data-copy="${esc(c.fix)}" data-act="copyfix" data-cmd="${esc(c.fix)}">Copy command</button>`:''}</div>`).join(''):'<p class="empty">Running the checks.</p>';
+  const held=w&&w.heldUntil?`<p style="margin:0">New runs wait until ${esc(dayName(w.heldUntil)+' '+clock(w.heldUntil))} because your Claude usage window is full.</p>`:'<p class="muted" style="margin:0">Nothing is held.</p>';
+  const log=S.runnerLog;
+  return `${head('Health','Checks for this machine and its tools.',`<button class="btn primary" data-act="doctor"${cmdAttr('vsf doctor')}${busy('doctor')}>Run checks again</button>`)}${notices()}
+  ${stats([['Checks passing',cs?ok+' of '+cs.length:'...','health',cs&&ok==cs.length?'ok':'warn'],['Runner',a?esc(cap(a.runner)):'n/a','play',a&&a.runner=='running'?'ok':'warn'],['Claude usage',util===null?'n/a':util+'%','coin',util>=90?'fail':'mute'],['Runs at once',ST.maxRuns?ST.maxRuns:'No cap','cpu','mute']])}
+  <div class="cols"><section class="card"><div class="ch"><h2>Checks</h2><span class="meta">Same as vsf doctor</span></div>${rows}</section>
+  <div class="stack">${util===null?'':`<section class="card"><div class="ch"><h2>Claude usage</h2></div><div class="cb"><div class="res" style="padding-top:0"><span class="k">5 hour window</span>${bar(util,util>=90?'fail':util>=70?'warn':'')}<span class="x">${util}%</span></div>${w.resetsAt?`<p class="meta" style="margin:6px 0 0">Resets ${esc(dayName(w.resetsAt)+' '+clock(w.resetsAt))}.</p>`:''}</div></section>`}
+  <section class="card"><div class="ch"><h2>Held work</h2></div><div class="cb">${held}</div></section>
+  <section class="card"><div class="ch"><h2>Runner log</h2>${hasAgents()?`<button class="btn sm" data-act="runnerlog"${cmdAttr('vsf agents logs')}${busy('runnerlog')}>${log===null?'Show':'Refresh'}</button>`:''}</div><div class="cb">${log===null?'<span class="muted">The last lines the runner wrote.</span>':`<pre class="log">${esc(log||'No runner log yet.')}</pre>`}</div></section></div></div>`;
+}
+/* -------- Tools -------- */
+const TOOLIC={agents:'flow',memory:'memory',awake:'eye'};
+function tools(){
+  if(!ST)return '';
+  const rows=ST.registry,ins=rows.filter(t=>t.added),rest=rows.filter(t=>!t.added&&!t.why),nope=rows.filter(t=>!t.added&&t.why);
+  const card=t=>`<div class="card tool"><div class="th"><span class="tile">${ic(TOOLIC[t.name]||'tools')}</span><a href="#/tools/${enc(t.name)}">${esc(t.name)}</a>${t.added?pill('ok','Added'):t.why?pill('plain',cap(t.why)):''}</div><p>${esc(t.summary)}</p><div class="tf">${t.added?`<a class="btn sm" href="#/tools/${enc(t.name)}">Open</a>`:t.why?'':`<button class="btn sm" data-act="add" data-name="${esc(t.name)}"${cmdAttr('vsf add '+t.name)}${busy('add'+t.name)}>Add</button>`}</div></div>`;
+  return `${head('Tools','The tools vsf can add. Add or remove one here, or with vsf add and vsf remove.')}${notices()}
+  <div class="sec" style="margin-top:0"><h2>Added</h2><span class="meta">${ins.length}</span></div>
+  ${ins.length?`<div class="grid3">${ins.map(card).join('')}</div>`:'<div class="card"><p class="empty">Nothing yet. Add one below.</p></div>'}
+  <div class="sec"><h2>Available</h2><span class="meta">${rest.length}</span></div>
+  ${rest.length?`<div class="grid3">${rest.map(card).join('')}</div>`:'<div class="card"><p class="empty">Every tool that runs here is added.</p></div>'}
+  ${nope.length?`<p class="meta" style="margin:14px 2px 0">Not on this machine: ${nope.map(t=>`<a href="#/tools/${enc(t.name)}">${esc(t.name)}</a> (${esc(t.why)})`).join(', ')}.</p>`:''}`;
+}
+const kv=(k,v)=>`<dt>${esc(k)}</dt><dd>${v}</dd>`;
+function toolStatus(name){
+  if(name=='agents'&&ST.agents){
+    const a=ST.agents;
+    return `<dl class="kvl">${kv('Runner',esc(a.runner))}${kv('Engine',esc(a.engine||'unknown'))}${kv('Workflows',a.workflows)}${kv('Projects',a.projects)}${kv('Runs at once',a.maxRuns?a.maxRuns:'No cap')}${a.lastTick?kv('Last check',esc(rel(a.lastTick.at))):''}</dl>`;
+  }
+  if(name=='awake'&&ST.awake){
+    const a=ST.awake;
+    return `<dl class="kvl">${kv('Awake',a.on?'On':'Off')}${a.since?kv('Since',esc(dayName(a.since)+' '+clock(a.since))):''}${a.until?kv('Until',esc(dayName(a.until)+' '+clock(a.until))):''}${kv('Battery floor',a.batteryFloor+'%')}${a.power&&a.power.percent!=null?kv('Battery',a.power.percent+'%'+(a.power.onBattery?' (on battery)':'')):''}${kv('Watchdog',a.watchdog?'On':'Off')}${a.lastReason?kv('Last reason',esc(a.lastReason)):''}</dl>`;
+  }
+  if(name=='memory'&&ST.memory){
+    const m=ST.memory,un=m.unindexed&&m.unindexed.names||[];
+    return `<dl class="kvl">${kv('Vault',esc(m.vault))}${kv('Notes',m.notes)}${kv('Indexed',m.indexed)}${kv('Not indexed',m.unindexed?m.unindexed.count:0)}${m.lastUpdated?kv('Last updated',esc(rel(m.lastUpdated))):''}</dl>${un.length?`<p class="meta" style="margin:14px 0 6px">Not indexed yet</p><div class="flow">${un.slice(0,20).map(x=>`<span class="chip-c">${esc(x)}</span>`).join('')}${un.length>20?`<span class="meta">and ${un.length-20} more</span>`:''}</div>`:''}`;
+  }
+  return '<span class="muted">No status yet.</span>';
+}
+function toolDetail(name){
+  const t=ST&&ST.registry.find(x=>x.name==name);
+  if(!t)return `${dhead('#/tools',esc(name))}<p class="muted">${ST?'No such tool.':'Loading.'}</p>`;
+  const acts=t.added?`<button class="btn danger" data-act="remove" data-name="${esc(name)}"${cmdAttr('vsf remove '+name)}${busy('remove'+name)}>Remove</button>`:t.why?'':`<button class="btn primary" data-act="add" data-name="${esc(name)}"${cmdAttr('vsf add '+name)}${busy('add'+name)}>Add</button>`;
+  return `${dhead('#/tools',esc(name),t.added?pill('ok','Added'):pill('plain',t.why?cap(t.why):'Not added'),esc(t.summary),acts)}${notices()}
+  <div class="cols"><section class="card"><div class="ch"><h2>Status</h2></div><div class="cb">${t.added?toolStatus(name):`<span class="muted">${t.why?'This tool cannot run here: '+esc(t.why)+'.':'Not added. Add it to see its status.'}</span>`}</div></section>
+  <section class="card"><div class="ch"><h2>Commands</h2></div><div class="cb"><div class="cmd1">$ vsf ${esc(name)} status</div><div class="cmd1">$ vsf ${esc(name)} help</div></div></section></div>`;
+}
+/* -------- Settings -------- */
+function settings(){
+  if(!ST)return '';
+  const a=ST.agents,st=a?a.runner:null;
+  const rows=!a?`<div class="srow"><div class="mn"><b>Runner</b><div class="meta">Agents is not added, so there is no runner.</div></div></div>`:
+  `<div class="srow"><div class="mn"><b>Runner</b><div class="meta">${st=='running'?'On. Picks up new work every minute.':st=='paused'?'Paused. A run in progress carries on, new work waits.':'Stopped. Nothing is picked up.'}</div></div>${pill(st=='running'?'ok':'warn',cap(st))}</div>
+  <div class="srow"><div class="mn"><b>Pick up new work</b><div class="meta">Pause keeps the runner on but starts nothing new.</div></div>${st=='paused'?`<button class="btn" data-act="resume"${cmdAttr('vsf agents resume')}${busy('resume')}>Resume</button>`:`<button class="btn" data-act="pause"${cmdAttr('vsf agents pause')}${busy('pause')}${st=='stopped'?' disabled':''}>Pause</button>`}</div>
+  <div class="srow"><div class="mn"><b>Runner service</b><div class="meta">Starting installs the background job that checks every minute. Stopping cancels runs in progress.</div></div>${st=='stopped'?`<button class="btn" data-act="start"${cmdAttr('vsf agents start')}${busy('start')}>Start</button>`:`<button class="btn danger" data-act="stop"${cmdAttr('vsf agents stop')}${busy('stop')}>Stop</button>`}</div>`;
+  return `${head('Settings','The runner, and what this page is.')}${notices()}<div class="set"><section class="card">${rows}</section>
+  <section class="card"><div class="ch"><h2>About</h2></div><div class="cb"><dl class="kvl">${kv('vsf',esc(ST.version))}${kv('Machine',esc(ST.host))}${ST.update.latest&&ST.update.latest!=ST.update.current?kv('Newer version',esc(ST.update.latest)+' (run <code>vsf update</code>)'):''}${kv('This page','<code>vsf serve</code>, on this machine only')}${kv('From other devices','<code>tailscale serve --bg '+esc(location.port||'4790')+'</code>')}</dl></div></section></div>`;
+}
+
+/* -------- router -------- */
+function route(keepScroll){
+  const p=route0();const r=p[0]||'';
+  const known=['','work','automations','schedule','tools','health','settings'];
+  chrome(known.includes(r)?r:'');
+  let h;
+  if(!ST){h=OFFLINE?`<div class="notice">${ic('alert')}<p>Cannot reach vsf serve. Is it still running?</p></div>`:'<p class="muted">Loading.</p>'}
+  else if(r=='')h=home();
+  else if(r=='work')h=p[1]?(fetchRun(p[1],p[2]),runDetail(p[1],p[2])):work();
+  else if(r=='automations')h=p[1]?wfDetail(p[1]):automations();
+  else if(r=='schedule')h=schedule();
+  else if(r=='tools')h=p[1]?toolDetail(p[1]):tools();
+  else if(r=='health')h=health();
+  else if(r=='settings')h=settings();
+  else h=home();
+  $('#scroll').innerHTML=`<div class="page">${h}</div>`;
+  if(!keepScroll){$('#scroll').scrollTop=0;window.scrollTo(0,0)}
+  setCmd(ROUTECMD[r]||'vsf agents status');
+}
+const redraw=()=>route(true);
+function pickSheet(){
+  $('#sheet').innerHTML=`<div class="sheet-bg" data-sheet="no"><div class="dlg" role="dialog" aria-modal="true" aria-label="Start a run"><h3>Start a run</h3><p class="muted">Pick an automation. It starts when the runner is free.</p><div class="pick">${wfNames().map(n=>`<button data-act="runwf" data-name="${esc(n)}"${cmdAttr('vsf agents run --workflow '+n)}>${ic('play')}<span><b>${esc(n)}</b></span></button>`).join('')}</div></div></div>`;
+}
+function moreSheet(){
+  const L=[['schedule','Schedule','cal'],['health','Health','health'],['settings','Settings','settings']];
+  $('#sheet').innerHTML=`<div class="sheet-bg bottom" data-sheet="no"><div class="dlg" role="dialog" aria-modal="true" aria-label="More"><h3>More</h3><div class="pick">${L.map(([h,l,i])=>`<a href="#/${h}" data-sheet="no">${ic(i)}<span><b>${l}</b></span></a>`).join('')}</div></div></div>`;
+}
+document.addEventListener('click',async e=>{
+  if(S.dmore&&!e.target.closest('.dmorewrap')){S.dmore=false;redraw()}
+  if(e.target.closest('[data-undo]')){const u=UNDO;UNDO=null;$('#toast').innerHTML='';if(u)u();return}
+  const sh=e.target.closest('[data-sheet]');if(sh&&!(sh.classList.contains('sheet-bg')&&e.target!==sh))return closeSheet(sh.dataset.sheet=='yes');
+  const cp=e.target.closest('[data-copy]');if(cp&&!cp.dataset.act){navigator.clipboard&&navigator.clipboard.writeText(cp.dataset.copy).catch(()=>{});cp.textContent='Copied';return}
+  const tr=e.target.closest('tr[data-href]');if(tr&&!e.target.closest('a,button,input,select,label')){location.hash=tr.dataset.href;return}
+  const f=e.target.closest('[data-filter]');if(f){S.filter=f.dataset.filter;return redraw()}
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const a=b.dataset.act,k=b.dataset.card,n=b.dataset.name,id=b.dataset.id,cmd=b.dataset.cmd;
+  e.preventDefault();
+  if(a=='retry')await act({action:'retry',card:k},{key:'retry'+k,cmd});
+  else if(a=='dismiss')await act({action:'dismiss',id},{key:'dismiss'+id,cmd});
+  else if(a=='runwf'){$('#sheet').innerHTML='';await act({action:'run',workflow:n},{key:'run'+n,cmd})}
+  else if(a=='runcard')await act({action:'run',card:k},{key:'runcard'+k,cmd});
+  else if(a=='cancel'){if(!await ask({title:'Cancel '+k+'?',body:'The run stops now. Work done so far is kept, and you can retry later.',cmd,label:'Cancel run',danger:true}))return;await act({action:'cancel',card:k},{key:'cancel'+k,cmd})}
+  else if(a=='pause')await act({action:'pause'},{cmd,undo:{action:'resume'}});
+  else if(a=='resume')await act({action:'resume'},{cmd,undo:{action:'pause'}});
+  else if(a=='start')await act({action:'start'},{cmd});
+  else if(a=='stop'){if(!await ask({title:'Stop the runner?',body:'It stops checking for work and cancels the cards it is working on. Start it again any time.',cmd,label:'Stop the runner',danger:true}))return;await act({action:'stop'},{cmd})}
+  else if(a=='add')await act({action:'add',tool:n},{key:'add'+n,cmd,wait:'Adding '+n+'. This can take a minute.'});
+  else if(a=='remove'){if(!await ask({title:'Remove '+n+'?',body:'Its settings and data stay on this machine. You can add it again any time.',cmd,label:'Remove',danger:true}))return;await act({action:'remove',tool:n},{key:'remove'+n,cmd})}
+  else if(a=='doctor')await act({action:'doctor'},{cmd,done:'Checking again. Results show here in a moment.'});
+  else if(a=='runnerlog'){S.busy.add('runnerlog');redraw();try{S.runnerLog=(await getJson('/api/runner-log?lines=100')).text}catch(err){S.runnerLog='Could not read the runner log: '+err.message}S.busy.delete('runnerlog');redraw()}
+  else if(a=='dismissold'){const c=Number(b.dataset.n)||0;if(!await ask({title:'Dismiss everything older than a week?',body:'This hides '+plural(c,'item')+' from over a week ago. Each one comes back if it fails again. Nothing is deleted.',cmd,label:'Dismiss those',keep:'Keep them'}))return;await act({action:'dismiss',older:'7d'},{key:'dismissold',cmd})}
+  else if(a=='toggleold'){S.showOld=!S.showOld;redraw()}
+  else if(a=='runpick'){return pickSheet()}
+  else if(a=='moresheet'){return moreSheet()}
+  else if(a=='copyfix'){navigator.clipboard&&navigator.clipboard.writeText(b.dataset.copy).catch(()=>{});toast('Copied. Run it in a terminal.',b.dataset.copy)}
+  else if(a=='rail'){S.rail=bp()=='t'?(S.rail=='expanded'?'open':'expanded'):(S.rail=='closed'?'open':'closed');redraw()}
+  else if(a=='dmore'){S.dmore=!S.dmore;e.stopPropagation();redraw()}
+});
+document.addEventListener('input',e=>{
+  if(e.target.id=='q'){S.q=e.target.value;const pos=e.target.selectionStart;redraw();const q=$('#q');if(q){q.focus();q.setSelectionRange(pos,pos)}}});
+document.addEventListener('change',e=>{
+  if(e.target.id=='wfsel'){S.wf=e.target.value;redraw()}
+  if(e.target.id=='logsel'){const d=e.target.dataset;S.logSel[d.k]=e.target.value;fetchLog(d.card,d.stamp,e.target.value,d.k)}});
+// <details> does not bubble toggle, so listen on the way down.
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.ok)S.open[d.dataset.ok]=d.open},true);
+document.addEventListener('keydown',e=>{
+  if(e.key=='Escape'&&$('#sheet').innerHTML)closeSheet(false);
+  if(e.key=='/'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')){const q=$('#q');if(q){e.preventDefault();q.focus()}}});
+addEventListener('hashchange',()=>{$('#sheet').innerHTML='';S.q='';S.dmore=false;if(bp()=='t'&&S.rail=='expanded')S.rail='open';route()});
+let lastBp=bp();addEventListener('resize',()=>{const b=bp();if(b!=lastBp){lastBp=b;redraw()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load(true)});
+route();load(true);
+setInterval(()=>{if(!document.hidden)load()},3000);
+
+</script>
+</body>
+</html>

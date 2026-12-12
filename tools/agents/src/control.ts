@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS, agentsDir, isCardTrigger, readAgentsConfig, workspaceOf, workspacesInUse, type AgentsConfig, type Tracker as Kind } from './config.ts';
-import { STOPPED_REASON, formatDuration, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readWindow, setPaused, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
+import { formatDuration, ownerCancelFile, readDismissed, writeDismissed, type Dismissed, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readTrackerAuth, readWindow, runnerWanted, setPaused, setRunnerWanted, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
 import { windowHold, windowLine } from './usage.ts';
+import { dismissKey, needsYou, type LoginState, type NeedsYouItem } from './attention.ts';
 import { runnerService } from './service.ts';
 import { TRACKERS, trackersFor, type Tracker, type Trackers } from './tracker.ts';
 import type { Card } from './linear.ts';
@@ -21,6 +22,11 @@ const CARD_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const ISO_LINE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s*(.*)$/;
 
 export { parsePlistArgs } from './launchd.ts';
+
+// False when no workflow has an agent step, so a box of plain scheduled
+// scripts is never told its engine login is missing.
+export const usesEngine = (config: Pick<AgentsConfig, 'workflows'>): boolean =>
+  !Object.keys(config.workflows).length || Object.values(config.workflows).some((w) => w.steps.some((s) => (typeof s === 'string' ? s !== 'vs-publish' : !s.run && s.output !== 'publish')));
 
 // Trackers the workflows' card triggers use.
 export const trackersInUse = (config: Pick<AgentsConfig, 'workflows'>): Kind[] => [
@@ -88,8 +94,8 @@ export function countRounds(steps: { result?: string }[]): number {
 export const isInterrupted = (e: RunEntry, live: Current[]): boolean =>
   e.record?.outcome === 'running' && !live.some((l) => (l.runDir ? l.runDir === e.dir : l.card === e.card));
 
-// The record's outcome, except a run cut off without a live process, which failed.
-export const shownOutcome = (e: RunEntry, live: Current[]): string => (isInterrupted(e, live) ? 'failed' : e.record!.outcome);
+// The record's outcome, except a run cut off without a live process, which was interrupted.
+export const shownOutcome = (e: RunEntry, live: Current[]): string => (isInterrupted(e, live) ? 'interrupted' : e.record!.outcome);
 
 export function formatRunLine(e: RunEntry, now = Date.now(), live: Current[] = []): string {
   const r = e.record;
@@ -130,10 +136,11 @@ const readLog = (configDir: string) => {
 };
 
 const USAGE: Record<string, string> = {
-  status: 'status [--json]   Runner, the card each workspace is on, failed and parked cards, scheduled jobs and workflows',
+  status: 'status [--json]   What needs you first, then the runner and the card each workspace is on',
+  dismiss: 'dismiss CARD|WORKFLOW... | --older 7d   Hide what needs you until it fails again; --older hides everything older than that',
   start: 'start   Start the background runner',
   stop: 'stop   Stop the runner and cancel the cards it is working on',
-  restart: 'restart   Stop and start the runner',
+  restart: 'restart   Stop and start the runner; runs it cuts off are queued again once',
   pause: 'pause   Pick up no new cards; a card in progress carries on',
   resume: 'resume   Pick up new cards again',
   run: 'run [CARD] [--workflow W] [--from STEP]   Run now instead of waiting for the next minute; a named card skips the pause, the cap and the window hold',
@@ -197,9 +204,21 @@ export interface CancelDeps {
   cancelCard: (card: string, label: string, source: Kind) => Promise<boolean>;
 }
 
+// Tells a run's process that the owner is ending it, so it records the run as
+// cancelled and not as cut off by the runner stopping (which is queued again).
+function markOwnerCancel(c: Current): void {
+  if (!c.runDir) return;
+  try {
+    writeFileSync(ownerCancelFile(c.runDir), new Date().toISOString() + '\n');
+  } catch {
+    // the run folder is gone
+  }
+}
+
 // Ends the work behind the lock. Only ever signals a pid that is our runner.
 export async function cancelCurrent(ctx: ToolContext, c: Current, deps: CancelDeps): Promise<void> {
   if (deps.ours(c.pid)) {
+    markOwnerCancel(c);
     // The runner's own handler takes the working label off the card.
     try {
       deps.kill(c.pid, 'SIGTERM');
@@ -283,15 +302,23 @@ async function startCmd(ctx: ToolContext): Promise<number> {
     ctx.log('Could not start the runner. Check vsf agents logs.');
     return 1;
   }
+  setRunnerWanted(ctx.configDir, true);
   return 0;
 }
 
-async function stopCmd(ctx: ToolContext): Promise<number> {
+// A stop is the owner ending the runs, so they are cancelled. A restart only
+// stops the runner: the runs it cuts off are recorded as interrupted and the
+// next pass queues them again.
+async function stopCmd(ctx: ToolContext, cancelRuns = true): Promise<number> {
+  if (cancelRuns) for (const c of workspaceLocks(ctx.configDir)) if (ours(c.pid)) markOwnerCancel(c);
+  if (cancelRuns) setRunnerWanted(ctx.configDir, false);
   runnerService().stop(ctx.home);
-  // Stopping the runner may have stopped its runs; finish or tidy up whatever the locks still name.
-  for (const c of workspaceLocks(ctx.configDir)) await cancelCurrent(ctx, c, realDeps(ctx));
-  const c = readCurrent(ctx.configDir);
-  if (c) await cancelCurrent(ctx, c, realDeps(ctx));
+  if (cancelRuns) {
+    // Stopping the runner may have stopped its runs; finish or tidy up whatever the locks still name.
+    for (const c of workspaceLocks(ctx.configDir)) await cancelCurrent(ctx, c, realDeps(ctx));
+    const c = readCurrent(ctx.configDir);
+    if (c) await cancelCurrent(ctx, c, realDeps(ctx));
+  }
   ctx.log('Runner stopped.');
   return 0;
 }
@@ -380,7 +407,7 @@ const status = guard(async (args, ctx) => {
     seen.add(e.card);
     if (e.record?.outcome === 'parked') parked.push({ card: e.card, reason: e.record.reason });
     else if (e.record?.outcome === 'failed') failed.push({ card: e.card, reason: e.record.reason });
-    else if (isInterrupted(e, live)) failed.push({ card: e.card, reason: e.record?.reason ?? STOPPED_REASON });
+    else if (e.record?.outcome === 'interrupted' || isInterrupted(e, live)) interrupted.push(e.card);
   }
   const jobs = jobSummaries(config, all, live);
   const workflows = Object.keys(config.workflows).length;
@@ -388,28 +415,97 @@ const status = guard(async (args, ctx) => {
   const pauseAt = config.pauseAt ?? DEFAULTS.pauseAt!;
   const maxRuns = config.maxRuns ?? 0;
   const w = readWindow(ctx.configDir);
+  const inUse = trackersInUse(config);
+  const auth = readTrackerAuth(ctx.configDir);
+  const trackerProblems = inUse.filter((k) => auth[k]).map((k) => ({ kind: k, detail: auth[k]!.detail }));
+  const needs = needsYou({ runs: all, dismissed: readDismissed(ctx.configDir), login: usesEngine(config) ? probes.login(config.engine) : null, window: w, pauseAt, trackers: trackerProblems, runnerDown: runner === 'stopped' && runnerWanted(ctx.configDir) });
   if (p.values.json) {
     const window = w && { ...w, heldUntil: windowHold(w, pauseAt) };
-    ctx.log(JSON.stringify({ engine: config.engine, runner, lastTick, current, running, parked, failed, interrupted, jobs, workflows, projects, window, maxRuns }, null, 2));
+    ctx.log(JSON.stringify({ engine: config.engine, runner, lastTick, current, running, needsYou: needs, parked, failed, interrupted, jobs, workflows, projects, window, maxRuns }, null, 2));
     return 0;
   }
   // One workspace keeps the single line; several get a line each.
   const workspaces = workspacesInUse(config);
   const perWorkspace = runner !== 'stopped' && (workspaces.length > 1 || running.some((r) => !workspaces.includes(r.workspace)));
   const working = perWorkspace ? '' : workingLine(current);
+  for (const line of needsYouLines(needs)) ctx.log(line);
   if (runner === 'running') ctx.log(`Runner: running.${working}`);
   else if (runner === 'paused') ctx.log(`Runner: paused, picks up no new cards. vsf agents resume to continue.${working}`);
   else ctx.log('Runner: stopped. vsf agents start to begin.');
   if (perWorkspace) for (const line of workspaceLines(workspaces, running)) ctx.log(line);
   const windowText = windowLine(w, pauseAt);
-  if (windowText) ctx.log(windowText);
+  // A held window is already in the list above.
+  if (windowText && !needs.some((i) => i.id === 'window')) ctx.log(windowText);
   if (maxRuns) ctx.log(`Cap: at most ${plural(maxRuns, 'run')} at once.`);
   if (lastTick) ctx.log(`Last check: ${clock(new Date(lastTick.at))}, ${lastTick.line.replace(/\.$/, '') || 'no details'}.`);
-  for (const k of failed) ctx.log(`Failed: ${k.card}${k.reason ? ` (${k.reason.replace(/\.$/, '')})` : ''}. vsf agents retry ${k.card} after fixing the cause.`);
-  for (const k of parked) ctx.log(`Parked: ${k.card}${k.reason ? ` (${k.reason.replace(/\.$/, '')})` : ''}. vsf agents retry ${k.card} after fixing the cause.`);
-  for (const j of jobs) ctx.log(jobLine(j));
-  ctx.log(`${plural(workflows, 'workflow')}, ${plural(projects, 'project')}. vsf agents workflows lists them.`);
+  ctx.log(`${plural(workflows, 'workflow')}, ${plural(projects, 'project')}${jobs.length ? `, ${plural(jobs.length, 'scheduled job')}` : ''}. vsf agents workflows lists them.`);
   return 0;
+});
+
+const WEEK = 7 * 24 * HOUR;
+
+const itemLine = (i: NeedsYouItem): string => {
+  const date = i.at && i.kind !== 'box' ? ` (${when(new Date(i.at))})` : '';
+  if (i.kind === 'box') return `  ${i.reason}`;
+  if (i.kind === 'job') return `  Job ${i.id}${date}: ${i.reason} vsf agents run --workflow ${i.id} fires it now, or vsf agents dismiss ${i.id}.`;
+  return `  ${i.id}${i.title ? ` "${oneLine(i.title, 60)}"` : ''}${date}: ${i.reason}${i.prUrl ? ` PR: ${i.prUrl}` : ''} vsf agents retry ${i.id}, or vsf agents dismiss ${i.id}.`;
+};
+
+// The list that leads status: a count, each item, and the old ones folded into a line.
+export function needsYouLines(items: NeedsYouItem[], now = Date.now()): string[] {
+  const old = (i: NeedsYouItem) => i.kind !== 'box' && !!i.at && now - Date.parse(i.at) > WEEK;
+  const fresh = items.filter((i) => !old(i));
+  const older = items.length - fresh.length;
+  if (!items.length) return ['Nothing needs you.'];
+  const lines: string[] = [];
+  if (fresh.length) lines.push(`${plural(fresh.length, 'thing')} need${fresh.length === 1 ? 's' : ''} you.`, ...fresh.map(itemLine));
+  if (older) lines.push(`${fresh.length ? '' : 'Nothing new needs you. '}${older} more from over a week ago. vsf agents dismiss --older 7d clears them.`);
+  return lines;
+}
+
+// How status reads the engine login; replaced in tests so they never run the real one.
+export const probes: { login: (engine: string) => LoginState | null } = { login: (engine) => engineLoginState(engine) };
+
+// Keys to dismiss for items, with the run each one is for.
+const dismissals = (items: NeedsYouItem[]): Dismissed =>
+  Object.fromEntries(items.filter((i) => i.kind !== 'box' && i.stamp).map((i) => [dismissKey(i.kind as 'card' | 'job', i.id), i.stamp!]));
+
+const dismiss = guard(async (args, ctx) => {
+  const p = parse('dismiss', args, { older: { type: 'string' } }, ctx);
+  if (typeof p === 'number') return p;
+  const config = readAgentsConfig(ctx.configDir);
+  const current = needsYou({ runs: listRuns(ctx.configDir), dismissed: readDismissed(ctx.configDir) }).filter((i) => i.kind !== 'box');
+  let chosen: NeedsYouItem[];
+  let notFound = 0;
+  if (p.values.older !== undefined) {
+    if (p.positionals.length) return usageError('dismiss', ctx, 'Give names or --older, not both.');
+    const ms = parseAge(p.values.older);
+    if (ms === null) return usageError('dismiss', ctx, `${p.values.older} is not an age. Use a number of days or hours, like 7d or 36h.`);
+    chosen = current.filter((i) => !!i.at && Date.now() - Date.parse(i.at) > ms);
+    if (!chosen.length) {
+      ctx.log(`Nothing older than ${p.values.older} needs you.`);
+      return 0;
+    }
+  } else {
+    if (!p.positionals.length) return usageError('dismiss', ctx, 'Give a card id like ENG-12 or a workflow name, or --older 7d.');
+    chosen = [];
+    let missing = 0;
+    for (const name of p.positionals) {
+      const asWorkflow = Object.keys(config.workflows).includes(name) ? name : null;
+      const id = asWorkflow ?? (CARD_ID.test(name) ? name.toUpperCase() : null);
+      const item = id ? current.find((i) => i.id === id && (asWorkflow ? i.kind === 'job' : i.kind === 'card')) : undefined;
+      if (item) chosen.push(item);
+      else {
+        ctx.log(`${name} is not on the list of things that need you.`);
+        missing++;
+      }
+    }
+    if (!chosen.length) return 1;
+    notFound = missing;
+  }
+  writeDismissed(ctx.configDir, { ...readDismissed(ctx.configDir), ...dismissals(chosen) });
+  ctx.log(`Dismissed ${chosen.map((i) => i.id).join(', ')}. ${chosen.length === 1 ? 'It shows' : 'They show'} again if ${chosen.length === 1 ? 'it fails' : 'they fail'} again.`);
+  return notFound ? 1 : 0;
 });
 
 const start = guard(async (args, ctx) => {
@@ -428,9 +524,9 @@ const stop = guard(async (args, ctx) => {
 const restart = guard(async (args, ctx) => {
   const p = parse('restart', args, {}, ctx);
   if (typeof p === 'number') return p;
-  await stopCmd(ctx);
+  await stopCmd(ctx, false);
   const code = await startCmd(ctx);
-  if (!code) ctx.log('Runner restarted.');
+  if (!code) ctx.log('Runner restarted. Runs it cut off are queued again.');
   return code;
 });
 
@@ -466,6 +562,12 @@ const run = guard(async (args, ctx) => {
       return 1;
     }
     workflow = r.name;
+  } else if (card) {
+    // A card runs again in the workflow its last run was in, when that still starts on its team.
+    const last = listRuns(ctx.configDir, card)[0]?.record;
+    const team = card.split('-')[0];
+    const w = last && last.source !== 'cron' ? config.workflows[last.workflow] : undefined;
+    if (last && w?.triggers.some((t) => isCardTrigger(t) && t.team.toUpperCase() === team)) workflow = last.workflow;
   }
   let from;
   if (p.values.from) {
@@ -510,6 +612,15 @@ const cancel = guard(async (args, ctx) => {
   return 0;
 });
 
+// The workflow a retried card goes back to: the one its last run was in, else
+// the only one that starts on its team. `candidates` are the workflows that do.
+export function retryTarget(candidates: string[], team: string, lastWorkflow?: string): { name: string } | { error: string[]; code: number } {
+  if (lastWorkflow && candidates.includes(lastWorkflow)) return { name: lastWorkflow };
+  if (candidates.length === 1) return { name: candidates[0]! };
+  if (!candidates.length) return { error: [`No workflow starts on team ${team}.`], code: 1 };
+  return { error: [`More than one workflow starts on team ${team}: ${candidates.join(', ')}.`, 'Pass --workflow NAME.'], code: 2 };
+}
+
 const retry = guard(async (args, ctx) => {
   const p = parse('retry', args, { workflow: { type: 'string' } }, ctx);
   if (typeof p === 'number') return p;
@@ -549,17 +660,12 @@ const retry = guard(async (args, ctx) => {
     }
     chosen = r.name;
   } else {
-    const candidates = names.filter(startsOn);
-    if (!candidates.length) {
-      ctx.log(`No workflow starts on team ${card.teamKey}.`);
-      return 1;
+    const target = retryTarget(names.filter(startsOn), card.teamKey, latest?.workflow);
+    if ('error' in target) {
+      for (const line of target.error) ctx.log(line);
+      return target.code;
     }
-    if (candidates.length > 1) {
-      ctx.log(`More than one workflow starts on team ${card.teamKey}: ${candidates.join(', ')}.`);
-      ctx.log('Pass --workflow NAME.');
-      return 2;
-    }
-    chosen = candidates[0]!;
+    chosen = target.name;
   }
   const label = config.workflows[chosen]!.triggers.filter(isCardTrigger).find((t) => t.source === source && t.team === card.teamKey)!.label;
   const custom = stepStageLabels(config.workflows);
@@ -743,6 +849,8 @@ const tickCmd: ToolCommand = async (args, ctx) => {
   try {
     const { values } = parseArgs({ args, options: { card: { type: 'string' }, workflow: { type: 'string' }, schedule: { type: 'string' } }, strict: true });
     const config = readAgentsConfig(ctx.configDir);
+    // A check that runs proves the runner was started, even by an older version.
+    if (!values.card && !values.workflow) setRunnerWanted(ctx.configDir, true);
     const rc = {
       configDir: ctx.configDir, config, trackers: trackersFor(ctx.configDir), log: stamped, selfCommand: ctx.selfCommand,
       notify: (e: RunEvent) => notifyRun(ctx.configDir, e, stamped),
@@ -756,24 +864,36 @@ const tickCmd: ToolCommand = async (args, ctx) => {
   }
 };
 
-export const controlCommands: Record<string, ToolCommand> = { status, start, stop, restart, pause, resume, run, cancel, retry, runs, show, logs, clean, tick: tickCmd };
+export const controlCommands: Record<string, ToolCommand> = { status, dismiss, start, stop, restart, pause, resume, run, cancel, retry, runs, show, logs, clean, tick: tickCmd };
+
+// The engine's login, and when it ends where the engine says (claude auth
+// status prints loginExpiresAt; codex login status gives no date). Null when
+// the engine is not installed or answers nothing readable.
+export function engineLoginState(engine: string): LoginState | null {
+  const [bin, args] = engine === 'codex' ? ['codex', ['login', 'status']] : ['claude', ['auth', 'status']];
+  const r = spawnSync(bin!, args as string[], { encoding: 'utf8', timeout: 15_000 });
+  const fix = engine === 'codex' ? 'codex login' : 'claude, then /login';
+  if (r.error) return { ok: false, detail: `${bin} not installed`, fix };
+  if (engine === 'codex') return r.status === 0 ? { ok: true } : { ok: false, detail: `${bin} not logged in`, fix };
+  try {
+    const j = JSON.parse(r.stdout) as { loggedIn?: unknown; loginExpiresAt?: unknown };
+    const expiresAt = typeof j.loginExpiresAt === 'string' && !isNaN(Date.parse(j.loginExpiresAt)) ? j.loginExpiresAt : undefined;
+    return j.loggedIn === true ? { ok: true, ...(expiresAt ? { expiresAt } : {}) } : { ok: false, detail: `${bin} not logged in`, fix };
+  } catch {
+    return { ok: false, detail: `${bin} not logged in`, fix };
+  }
+}
 
 function engineLogin(engine: string): Check {
-  const [bin, args] = engine === 'codex' ? ['codex', ['login', 'status']] : ['claude', ['auth', 'status']];
-  const r = spawnSync(bin!, args as string[], { encoding: 'utf8' });
   const name = 'engine login';
-  if (r.error) return { name, status: 'fail', detail: `${bin} not installed` };
-  let ok = r.status === 0;
-  if (engine !== 'codex') {
-    try {
-      ok = JSON.parse(r.stdout).loggedIn === true;
-    } catch {
-      ok = false;
-    }
-  }
-  return ok
-    ? { name, status: 'ok', detail: `${bin} logged in` }
-    : { name, status: 'fail', detail: `${bin} not logged in`, fix: engine === 'codex' ? 'codex login' : 'claude, then /login' };
+  const bin = engine === 'codex' ? 'codex' : 'claude';
+  const s = engineLoginState(engine);
+  if (!s) return { name, status: 'fail', detail: `${bin} not installed` };
+  if (!s.ok) return { name, status: 'fail', detail: s.detail ?? `${bin} not logged in`, ...(s.fix ? { fix: s.fix } : {}) };
+  const left = s.expiresAt ? Date.parse(s.expiresAt) - Date.now() : Infinity;
+  return left < 7 * 24 * HOUR
+    ? { name, status: 'warn', detail: left > 0 ? `${bin} login ends ${s.expiresAt!.slice(0, 10)}` : `${bin} login has expired`, fix: engine === 'codex' ? 'codex login' : 'claude, then /login' }
+    : { name, status: 'ok', detail: `${bin} logged in` };
 }
 
 export async function controlChecks(ctx: ToolContext): Promise<Check[]> {
@@ -807,6 +927,7 @@ export async function controlChecks(ctx: ToolContext): Promise<Check[]> {
     );
   }
   checks.push(...service.checks());
-  checks.push(engineLogin(readAgentsConfig(ctx.configDir).engine));
+  const config = readAgentsConfig(ctx.configDir);
+  if (usesEngine(config)) checks.push(engineLogin(config.engine));
   return checks;
 }

@@ -205,7 +205,7 @@ test('closeStale closes a running record with no live lock and leaves a live one
   const live = make('B-1', '2026-10-23T10-00-00-000Z');
   assert.deepEqual(closeStale(configDir, [{ runDir: live, card: 'B-1' }]), ['A-1']);
   const closed = JSON.parse(readFileSync(join(dead, 'run.json'), 'utf8')) as RunRecord;
-  assert.equal(closed.outcome, 'failed');
+  assert.equal(closed.outcome, 'interrupted');
   assert.equal(closed.endedAt, '2026-10-23T10:00:00.000Z');
   assert.equal(closed.steps[0]!.result, 'stopped');
   assert.equal(JSON.parse(readFileSync(join(live, 'run.json'), 'utf8')).outcome, 'running');
