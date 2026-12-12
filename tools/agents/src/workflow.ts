@@ -82,7 +82,7 @@ export function parseDevResult(output: string): DevResult {
   const last = matches.at(-1);
   if (last?.[1]?.toUpperCase() === 'DONE') return { status: 'done' };
   if (last?.[1]?.toUpperCase() === 'BLOCKED') return { status: 'blocked', reason: last[2]?.trim() || 'no reason given' };
-  return { status: 'blocked', reason: 'the dev agent ended without a RESULT line' };
+  return { status: 'blocked', reason: 'the agent ended without a RESULT line' };
 }
 
 export function qaPassed(results: StepResult[]): boolean {
