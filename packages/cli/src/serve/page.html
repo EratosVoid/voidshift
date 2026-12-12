@@ -330,7 +330,7 @@ pre.log{background:var(--faint);border:1px solid var(--line);color:hsl(20 8% 22%
 @media (max-width:1279px){
   .scroll{padding:24px 24px 32px}
   .cmdfoot{padding:8px 24px}
-  .lo-hide{display:none}
+  .lo-hide,.tbl td.lo-hide{display:none}
   .mm{display:block}
   .stat .v{font-size:24px}
   .stat .l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:26px}
@@ -409,6 +409,7 @@ pre.log{background:var(--faint);border:1px solid var(--line);color:hsl(20 8% 22%
 .btn[disabled],.btn[aria-busy=true]{opacity:.55;pointer-events:none}
 .sel{max-width:100%}
 .kvl{margin:0}
+.who .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .flowsvg{display:block;width:100%;height:auto;max-width:420px;margin:0 auto;overflow:visible}
 .flowsvg text{font-family:var(--sans)}
 .fn rect{fill:#fff;stroke:var(--line-strong);stroke-width:1.2}
@@ -723,7 +724,7 @@ function runDetail(card,stamp){
   if(safeUrl(c.prUrl)){const m=c.prUrl.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/)||[];pr=`<section class="card"><div class="ch"><h2>Pull request</h2></div><div class="cb"><div style="display:flex;gap:10px;align-items:center">${ic('pr')}<div><b>${m[2]?'#'+esc(m[2]):'Pull request'}</b><div class="meta">${esc(m[1]||c.prUrl)}</div></div></div>${extLink(c.prUrl,'Open on GitHub '+ic('ext','sm'),'btn sm" style="margin-top:14px')}</div></section>`}
   else pr=`<section class="card"><div class="ch"><h2>Pull request</h2></div><div class="cb muted">No pull request for this run.</div></section>`;
   const cardc=`<section class="card"><div class="ch"><h2>Card</h2></div><div class="cb"><div style="display:flex;gap:10px;align-items:flex-start">${ic('card')}<div><b>${esc(c.card||card)}</b><div>${esc(c.title)}</div><div class="meta">${esc(SRC[c.source]||c.source||'')}</div></div></div>${r.labels&&r.labels.length?`<div class="flow" style="margin-top:10px">${r.labels.map(l=>`<span class="chip-c">${esc(l)}</span>`).join('')}</div>`:''}${extLink(c.url,'Open card '+ic('ext','sm'),'btn sm" style="margin-top:14px')}</div></section>`;
-  const details=`<section class="card"><div class="ch"><h2>Details</h2></div><div class="cb"><dl class="kvl"><dt>Automation</dt><dd><a href="#/automations/${enc(c.workflow)}">${esc(c.workflow)}</a></dd><dt>Started by</dt><dd>${esc(c.source=='cron'?'Schedule':SRC[c.source]?'A '+SRC[c.source]+' card':c.source||'Unknown')}</dd><dt>Started</dt><dd>${esc(dayName(c.startedAt))} ${clock(c.startedAt)}</dd><dt>Took</dt><dd>${t}</dd>${cost?`<dt>Cost</dt><dd>${money(cost)}</dd>`:''}${r.runs>1?`<dt>Runs of this card</dt><dd>${r.runs}</dd>`:''}${c.usage&&c.usage.models&&c.usage.models.length?`<dt>Models</dt><dd>${esc(c.usage.models.join(', '))}</dd>`:''}</dl></div></section>`;
+  const details=`<section class="card"><div class="ch"><h2>Details</h2></div><div class="cb"><dl class="kvl"><dt>Automation</dt><dd><a href="#/automations/${enc(c.workflow)}">${esc(c.workflow)}</a></dd>${c.source?`<dt>Started by</dt><dd>${esc(c.source=='cron'?'Schedule':SRC[c.source]?'A '+SRC[c.source]+' card':c.source)}</dd>`:''}<dt>Started</dt><dd>${esc(dayName(c.startedAt))} ${clock(c.startedAt)}</dd><dt>Took</dt><dd>${t}</dd>${cost?`<dt>Cost</dt><dd>${money(cost)}</dd>`:''}${r.runs>1?`<dt>Runs of this card</dt><dd>${r.runs}</dd>`:''}${c.usage&&c.usage.models&&c.usage.models.length?`<dt>Models</dt><dd>${esc(c.usage.models.join(', '))}</dd>`:''}</dl></div></section>`;
   return `${dhead(back,esc(card),outPill(c.outcome)+(c.source?pill('plain',SRC[c.source]||c.source):''),meta,prim,rest)}${d.err?`<div class="notice">${ic('alert')}<p>${esc(d.err)}</p></div>`:''}
   ${stepper}<div class="cols"><div class="stack">${summary}${stepsCard}${logCard}</div><div class="stack">${pr}${cardc}${details}</div></div>`;
 }
@@ -852,7 +853,7 @@ function health(){
   const held=w&&w.heldUntil?`<p style="margin:0">New runs wait until ${esc(dayName(w.heldUntil)+' '+clock(w.heldUntil))} because your Claude usage window is full.</p>`:'<p class="muted" style="margin:0">Nothing is held.</p>';
   const log=S.runnerLog;
   return `${head('Health','Checks for this machine and its tools.',`<button class="btn primary" data-act="doctor"${cmdAttr('vsf doctor')}${busy('doctor')}>Run checks again</button>`)}${notices()}
-  ${stats([['Checks passing',cs?ok+' of '+cs.length:'...','health',cs&&ok==cs.length?'ok':'warn'],['Runner',a?esc(a.runner):'n/a','play',a&&a.runner=='running'?'ok':'warn'],['Claude usage',util===null?'n/a':util+'%','coin',util>=90?'fail':'mute'],['Runs at once',ST.maxRuns?ST.maxRuns:'No cap','cpu','mute']])}
+  ${stats([['Checks passing',cs?ok+' of '+cs.length:'...','health',cs&&ok==cs.length?'ok':'warn'],['Runner',a?esc(cap(a.runner)):'n/a','play',a&&a.runner=='running'?'ok':'warn'],['Claude usage',util===null?'n/a':util+'%','coin',util>=90?'fail':'mute'],['Runs at once',ST.maxRuns?ST.maxRuns:'No cap','cpu','mute']])}
   <div class="cols"><section class="card"><div class="ch"><h2>Checks</h2><span class="meta">Same as vsf doctor</span></div>${rows}</section>
   <div class="stack">${util===null?'':`<section class="card"><div class="ch"><h2>Claude usage</h2></div><div class="cb"><div class="res" style="padding-top:0"><span class="k">5 hour window</span>${bar(util,util>=90?'fail':util>=70?'warn':'')}<span class="x">${util}%</span></div>${w.resetsAt?`<p class="meta" style="margin:6px 0 0">Resets ${esc(dayName(w.resetsAt)+' '+clock(w.resetsAt))}.</p>`:''}</div></section>`}
   <section class="card"><div class="ch"><h2>Held work</h2></div><div class="cb">${held}</div></section>
