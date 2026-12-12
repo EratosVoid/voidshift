@@ -3,8 +3,9 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, r
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS, agentsDir, isCardTrigger, readAgentsConfig, workspaceOf, workspacesInUse, type AgentsConfig, type Tracker as Kind } from './config.ts';
-import { STOPPED_REASON, formatDuration, ownerCancelFile, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readWindow, setPaused, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
+import { formatDuration, ownerCancelFile, readDismissed, writeDismissed, type Dismissed, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readWindow, setPaused, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
 import { windowHold, windowLine } from './usage.ts';
+import { dismissKey, needsYou, type LoginState, type NeedsYouItem } from './attention.ts';
 import { runnerService } from './service.ts';
 import { TRACKERS, trackersFor, type Tracker, type Trackers } from './tracker.ts';
 import type { Card } from './linear.ts';
@@ -130,7 +131,8 @@ const readLog = (configDir: string) => {
 };
 
 const USAGE: Record<string, string> = {
-  status: 'status [--json]   Runner, the card each workspace is on, failed and parked cards, scheduled jobs and workflows',
+  status: 'status [--json]   What needs you first, then the runner and the card each workspace is on',
+  dismiss: 'dismiss CARD|WORKFLOW... | --older 7d   Hide what needs you until it fails again; --older hides everything older than that',
   start: 'start   Start the background runner',
   stop: 'stop   Stop the runner and cancel the cards it is working on',
   restart: 'restart   Stop and start the runner; runs it cuts off are queued again once',
@@ -406,28 +408,94 @@ const status = guard(async (args, ctx) => {
   const pauseAt = config.pauseAt ?? DEFAULTS.pauseAt!;
   const maxRuns = config.maxRuns ?? 0;
   const w = readWindow(ctx.configDir);
+  const needs = needsYou({ runs: all, dismissed: readDismissed(ctx.configDir), login: probes.login(config.engine), window: w, pauseAt });
   if (p.values.json) {
     const window = w && { ...w, heldUntil: windowHold(w, pauseAt) };
-    ctx.log(JSON.stringify({ engine: config.engine, runner, lastTick, current, running, parked, failed, interrupted, jobs, workflows, projects, window, maxRuns }, null, 2));
+    ctx.log(JSON.stringify({ engine: config.engine, runner, lastTick, current, running, needsYou: needs, parked, failed, interrupted, jobs, workflows, projects, window, maxRuns }, null, 2));
     return 0;
   }
   // One workspace keeps the single line; several get a line each.
   const workspaces = workspacesInUse(config);
   const perWorkspace = runner !== 'stopped' && (workspaces.length > 1 || running.some((r) => !workspaces.includes(r.workspace)));
   const working = perWorkspace ? '' : workingLine(current);
+  for (const line of needsYouLines(needs)) ctx.log(line);
   if (runner === 'running') ctx.log(`Runner: running.${working}`);
   else if (runner === 'paused') ctx.log(`Runner: paused, picks up no new cards. vsf agents resume to continue.${working}`);
   else ctx.log('Runner: stopped. vsf agents start to begin.');
   if (perWorkspace) for (const line of workspaceLines(workspaces, running)) ctx.log(line);
   const windowText = windowLine(w, pauseAt);
-  if (windowText) ctx.log(windowText);
+  // A held window is already in the list above.
+  if (windowText && !needs.some((i) => i.id === 'window')) ctx.log(windowText);
   if (maxRuns) ctx.log(`Cap: at most ${plural(maxRuns, 'run')} at once.`);
   if (lastTick) ctx.log(`Last check: ${clock(new Date(lastTick.at))}, ${lastTick.line.replace(/\.$/, '') || 'no details'}.`);
-  for (const k of failed) ctx.log(`Failed: ${k.card}${k.reason ? ` (${k.reason.replace(/\.$/, '')})` : ''}. vsf agents retry ${k.card} after fixing the cause.`);
-  for (const k of parked) ctx.log(`Parked: ${k.card}${k.reason ? ` (${k.reason.replace(/\.$/, '')})` : ''}. vsf agents retry ${k.card} after fixing the cause.`);
-  for (const j of jobs) ctx.log(jobLine(j));
-  ctx.log(`${plural(workflows, 'workflow')}, ${plural(projects, 'project')}. vsf agents workflows lists them.`);
+  ctx.log(`${plural(workflows, 'workflow')}, ${plural(projects, 'project')}${jobs.length ? `, ${plural(jobs.length, 'scheduled job')}` : ''}. vsf agents workflows lists them.`);
   return 0;
+});
+
+const WEEK = 7 * 24 * HOUR;
+
+const itemLine = (i: NeedsYouItem): string => {
+  const date = i.at && i.kind !== 'box' ? ` (${when(new Date(i.at))})` : '';
+  if (i.kind === 'box') return `  ${i.reason}`;
+  if (i.kind === 'job') return `  Job ${i.id}${date}: ${i.reason} vsf agents run --workflow ${i.id} fires it now, or vsf agents dismiss ${i.id}.`;
+  return `  ${i.id}${i.title ? ` "${oneLine(i.title, 60)}"` : ''}${date}: ${i.reason}${i.prUrl ? ` PR: ${i.prUrl}` : ''} vsf agents retry ${i.id}, or vsf agents dismiss ${i.id}.`;
+};
+
+// The list that leads status: a count, each item, and the old ones folded into a line.
+export function needsYouLines(items: NeedsYouItem[], now = Date.now()): string[] {
+  const old = (i: NeedsYouItem) => i.kind !== 'box' && !!i.at && now - Date.parse(i.at) > WEEK;
+  const fresh = items.filter((i) => !old(i));
+  const older = items.length - fresh.length;
+  if (!items.length) return ['Nothing needs you.'];
+  const lines: string[] = [];
+  if (fresh.length) lines.push(`${plural(fresh.length, 'thing')} need${fresh.length === 1 ? 's' : ''} you.`, ...fresh.map(itemLine));
+  if (older) lines.push(`${fresh.length ? '' : 'Nothing new needs you. '}${older} more from over a week ago. vsf agents dismiss --older 7d clears them.`);
+  return lines;
+}
+
+// How status reads the engine login; replaced in tests so they never run the real one.
+export const probes: { login: (engine: string) => LoginState | null } = { login: (engine) => engineLoginState(engine) };
+
+// Keys to dismiss for items, with the run each one is for.
+const dismissals = (items: NeedsYouItem[]): Dismissed =>
+  Object.fromEntries(items.filter((i) => i.kind !== 'box' && i.stamp).map((i) => [dismissKey(i.kind as 'card' | 'job', i.id), i.stamp!]));
+
+const dismiss = guard(async (args, ctx) => {
+  const p = parse('dismiss', args, { older: { type: 'string' } }, ctx);
+  if (typeof p === 'number') return p;
+  const config = readAgentsConfig(ctx.configDir);
+  const current = needsYou({ runs: listRuns(ctx.configDir), dismissed: readDismissed(ctx.configDir) }).filter((i) => i.kind !== 'box');
+  let chosen: NeedsYouItem[];
+  let notFound = 0;
+  if (p.values.older !== undefined) {
+    if (p.positionals.length) return usageError('dismiss', ctx, 'Give names or --older, not both.');
+    const ms = parseAge(p.values.older);
+    if (ms === null) return usageError('dismiss', ctx, `${p.values.older} is not an age. Use a number of days or hours, like 7d or 36h.`);
+    chosen = current.filter((i) => !!i.at && Date.now() - Date.parse(i.at) > ms);
+    if (!chosen.length) {
+      ctx.log(`Nothing older than ${p.values.older} needs you.`);
+      return 0;
+    }
+  } else {
+    if (!p.positionals.length) return usageError('dismiss', ctx, 'Give a card id like ENG-12 or a workflow name, or --older 7d.');
+    chosen = [];
+    let missing = 0;
+    for (const name of p.positionals) {
+      const asWorkflow = Object.keys(config.workflows).includes(name) ? name : null;
+      const id = asWorkflow ?? (CARD_ID.test(name) ? name.toUpperCase() : null);
+      const item = id ? current.find((i) => i.id === id && (asWorkflow ? i.kind === 'job' : i.kind === 'card')) : undefined;
+      if (item) chosen.push(item);
+      else {
+        ctx.log(`${name} is not on the list of things that need you.`);
+        missing++;
+      }
+    }
+    if (!chosen.length) return 1;
+    notFound = missing;
+  }
+  writeDismissed(ctx.configDir, { ...readDismissed(ctx.configDir), ...dismissals(chosen) });
+  ctx.log(`Dismissed ${chosen.map((i) => i.id).join(', ')}. ${chosen.length === 1 ? 'It shows' : 'They show'} again if ${chosen.length === 1 ? 'it fails' : 'they fail'} again.`);
+  return notFound ? 1 : 0;
 });
 
 const start = guard(async (args, ctx) => {
@@ -774,24 +842,36 @@ const tickCmd: ToolCommand = async (args, ctx) => {
   }
 };
 
-export const controlCommands: Record<string, ToolCommand> = { status, start, stop, restart, pause, resume, run, cancel, retry, runs, show, logs, clean, tick: tickCmd };
+export const controlCommands: Record<string, ToolCommand> = { status, dismiss, start, stop, restart, pause, resume, run, cancel, retry, runs, show, logs, clean, tick: tickCmd };
+
+// The engine's login, and when it ends where the engine says (claude auth
+// status prints loginExpiresAt; codex login status gives no date). Null when
+// the engine is not installed or answers nothing readable.
+export function engineLoginState(engine: string): LoginState | null {
+  const [bin, args] = engine === 'codex' ? ['codex', ['login', 'status']] : ['claude', ['auth', 'status']];
+  const r = spawnSync(bin!, args as string[], { encoding: 'utf8', timeout: 15_000 });
+  const fix = engine === 'codex' ? 'codex login' : 'claude, then /login';
+  if (r.error) return { ok: false, detail: `${bin} not installed`, fix };
+  if (engine === 'codex') return r.status === 0 ? { ok: true } : { ok: false, detail: `${bin} not logged in`, fix };
+  try {
+    const j = JSON.parse(r.stdout) as { loggedIn?: unknown; loginExpiresAt?: unknown };
+    const expiresAt = typeof j.loginExpiresAt === 'string' && !isNaN(Date.parse(j.loginExpiresAt)) ? j.loginExpiresAt : undefined;
+    return j.loggedIn === true ? { ok: true, ...(expiresAt ? { expiresAt } : {}) } : { ok: false, detail: `${bin} not logged in`, fix };
+  } catch {
+    return { ok: false, detail: `${bin} not logged in`, fix };
+  }
+}
 
 function engineLogin(engine: string): Check {
-  const [bin, args] = engine === 'codex' ? ['codex', ['login', 'status']] : ['claude', ['auth', 'status']];
-  const r = spawnSync(bin!, args as string[], { encoding: 'utf8' });
   const name = 'engine login';
-  if (r.error) return { name, status: 'fail', detail: `${bin} not installed` };
-  let ok = r.status === 0;
-  if (engine !== 'codex') {
-    try {
-      ok = JSON.parse(r.stdout).loggedIn === true;
-    } catch {
-      ok = false;
-    }
-  }
-  return ok
-    ? { name, status: 'ok', detail: `${bin} logged in` }
-    : { name, status: 'fail', detail: `${bin} not logged in`, fix: engine === 'codex' ? 'codex login' : 'claude, then /login' };
+  const bin = engine === 'codex' ? 'codex' : 'claude';
+  const s = engineLoginState(engine);
+  if (!s) return { name, status: 'fail', detail: `${bin} not installed` };
+  if (!s.ok) return { name, status: 'fail', detail: s.detail ?? `${bin} not logged in`, ...(s.fix ? { fix: s.fix } : {}) };
+  const left = s.expiresAt ? Date.parse(s.expiresAt) - Date.now() : Infinity;
+  return left < 7 * 24 * HOUR
+    ? { name, status: 'warn', detail: left > 0 ? `${bin} login ends ${s.expiresAt!.slice(0, 10)}` : `${bin} login has expired`, fix: engine === 'codex' ? 'codex login' : 'claude, then /login' }
+    : { name, status: 'ok', detail: `${bin} logged in` };
 }
 
 export async function controlChecks(ctx: ToolContext): Promise<Check[]> {

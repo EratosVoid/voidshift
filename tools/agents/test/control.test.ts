@@ -9,9 +9,12 @@ import { cancelCurrent, countRounds, isInterrupted, formatRunLine, jobSummaries,
 import type { Tracker, Trackers } from '../src/tracker.ts';
 import { agentsDir, readAgentsConfig, writeAgentsConfig, type Workflow } from '../src/config.ts';
 import { liveRuns, lockPath, readWindow, workspaceLockPath, writeCurrent, writeWindow, writeWorkspace, type RunEntry } from '../src/state.ts';
-import { controlCommands } from '../src/control.ts';
+import { controlCommands, probes } from '../src/control.ts';
 import { windowLine } from '../src/usage.ts';
 import type { ToolContext } from '../src/types.ts';
+
+// Status must never run the real engine to read its login.
+probes.login = () => null;
 
 test('parseAge reads days and hours', () => {
   assert.equal(parseAge('14d'), 14 * 86_400_000);
@@ -246,7 +249,10 @@ test('status aggregates jobs with handed counts and the last failure', async () 
   assert.ok(job!.lastOkAt);
   assert.deepEqual(job!.today, { runs: 2, failed: 1, handed: 3 });
   assert.equal(await controlCommands.status!([], ctx), 0);
-  assert.ok(logs.some((l) => /^Job nightly \(cron 0 5 \* \* \*\): last failed \d\d:\d\d \(Boom\), 2 runs today, 1 failed, 3 handed\.$/.test(l)), logs.join('\n'));
+  assert.equal(logs[0], '1 thing needs you.');
+  assert.match(logs[1]!, /^  Job nightly \(.+\): Boom\. vsf agents run --workflow nightly fires it now, or vsf agents dismiss nightly\.$/);
+  assert.ok(logs.some((l) => /1 workflow, 0 projects, 1 scheduled job\./.test(l)), logs.join('\n'));
+  assert.ok(!logs.some((l) => /^Job /.test(l)), 'no per-job summary lines in status');
 });
 
 test('status lists failed cards from their latest run only, and ignores cron runs', async () => {

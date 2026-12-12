@@ -428,3 +428,25 @@ export function closeStale(configDir: string, live: { runDir?: string; card?: st
   }
   return closed;
 }
+
+// What the owner has dismissed from the "needs you" list: a key (card:ENG-1 or
+// job:workflow) and the stamp of the run that was dismissed. A newer run of the
+// same card or job that fails again is a new item and shows again.
+export type Dismissed = Record<string, string>;
+
+const dismissedPath = (configDir: string) => join(agentsDir(configDir), 'dismissed.json');
+
+export function readDismissed(configDir: string): Dismissed {
+  try {
+    const parsed = JSON.parse(readFileSync(dismissedPath(configDir), 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => typeof v === 'string')) as Dismissed;
+  } catch {
+    return {};
+  }
+}
+
+export function writeDismissed(configDir: string, dismissed: Dismissed): void {
+  mkdirSync(agentsDir(configDir), { recursive: true });
+  writeFileSync(dismissedPath(configDir), JSON.stringify(dismissed, null, 2) + '\n');
+}
