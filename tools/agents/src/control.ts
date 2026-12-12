@@ -552,6 +552,12 @@ const run = guard(async (args, ctx) => {
       return 1;
     }
     workflow = r.name;
+  } else if (card) {
+    // A card runs again in the workflow its last run was in, when that still starts on its team.
+    const last = listRuns(ctx.configDir, card)[0]?.record;
+    const team = card.split('-')[0];
+    const w = last && last.source !== 'cron' ? config.workflows[last.workflow] : undefined;
+    if (last && w?.triggers.some((t) => isCardTrigger(t) && t.team.toUpperCase() === team)) workflow = last.workflow;
   }
   let from;
   if (p.values.from) {
@@ -596,6 +602,15 @@ const cancel = guard(async (args, ctx) => {
   return 0;
 });
 
+// The workflow a retried card goes back to: the one its last run was in, else
+// the only one that starts on its team. `candidates` are the workflows that do.
+export function retryTarget(candidates: string[], team: string, lastWorkflow?: string): { name: string } | { error: string[]; code: number } {
+  if (lastWorkflow && candidates.includes(lastWorkflow)) return { name: lastWorkflow };
+  if (candidates.length === 1) return { name: candidates[0]! };
+  if (!candidates.length) return { error: [`No workflow starts on team ${team}.`], code: 1 };
+  return { error: [`More than one workflow starts on team ${team}: ${candidates.join(', ')}.`, 'Pass --workflow NAME.'], code: 2 };
+}
+
 const retry = guard(async (args, ctx) => {
   const p = parse('retry', args, { workflow: { type: 'string' } }, ctx);
   if (typeof p === 'number') return p;
@@ -635,17 +650,12 @@ const retry = guard(async (args, ctx) => {
     }
     chosen = r.name;
   } else {
-    const candidates = names.filter(startsOn);
-    if (!candidates.length) {
-      ctx.log(`No workflow starts on team ${card.teamKey}.`);
-      return 1;
+    const target = retryTarget(names.filter(startsOn), card.teamKey, latest?.workflow);
+    if ('error' in target) {
+      for (const line of target.error) ctx.log(line);
+      return target.code;
     }
-    if (candidates.length > 1) {
-      ctx.log(`More than one workflow starts on team ${card.teamKey}: ${candidates.join(', ')}.`);
-      ctx.log('Pass --workflow NAME.');
-      return 2;
-    }
-    chosen = candidates[0]!;
+    chosen = target.name;
   }
   const label = config.workflows[chosen]!.triggers.filter(isCardTrigger).find((t) => t.source === source && t.team === card.teamKey)!.label;
   const custom = stepStageLabels(config.workflows);

@@ -5,7 +5,7 @@ import { cleanOld, maybeStartClean } from '../src/clean.ts';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cancelCurrent, countRounds, isInterrupted, formatRunLine, jobSummaries, shownOutcome, parseAge, parsePlistArgs, pickCancel, scanRunnerErrors, trackerWarnings, workingLine, workspaceLines } from '../src/control.ts';
+import { cancelCurrent, countRounds, retryTarget, isInterrupted, formatRunLine, jobSummaries, shownOutcome, parseAge, parsePlistArgs, pickCancel, scanRunnerErrors, trackerWarnings, workingLine, workspaceLines } from '../src/control.ts';
 import type { Tracker, Trackers } from '../src/tracker.ts';
 import { agentsDir, readAgentsConfig, writeAgentsConfig, type Workflow } from '../src/config.ts';
 import { liveRuns, lockPath, readWindow, workspaceLockPath, writeCurrent, writeWindow, writeWorkspace, type RunEntry } from '../src/state.ts';
@@ -278,6 +278,15 @@ test('runs hides scheduled runs unless --jobs is given', async () => {
   logs.length = 0;
   await controlCommands.runs!(['--jobs'], ctx);
   assert.deepEqual(logs.map((l) => l.split('  ')[0]), ['CRON-1']);
+});
+
+test('retry goes back to the workflow the card last ran in, and asks only when it cannot tell', () => {
+  assert.deepEqual(retryTarget(['a', 'b'], 'ORG', 'b'), { name: 'b' });
+  assert.deepEqual(retryTarget(['a'], 'ORG'), { name: 'a' });
+  assert.deepEqual(retryTarget(['a'], 'ORG', 'gone'), { name: 'a' });
+  assert.deepEqual(retryTarget(['a', 'b'], 'ORG', 'gone'), { error: ['More than one workflow starts on team ORG: a, b.', 'Pass --workflow NAME.'], code: 2 });
+  assert.deepEqual(retryTarget(['a', 'b'], 'ORG'), { error: ['More than one workflow starts on team ORG: a, b.', 'Pass --workflow NAME.'], code: 2 });
+  assert.deepEqual(retryTarget([], 'ORG', 'a'), { error: ['No workflow starts on team ORG.'], code: 1 });
 });
 
 test('retry refuses a scheduled run', async () => {
