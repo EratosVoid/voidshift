@@ -19,14 +19,20 @@ const homeLabel = (h: Home) => `${kindLabel(h.kind)}  ${tilde(h.dir)}`;
 
 // Claude Code reads CLAUDE_CONFIG_DIR or ~/.claude, Codex reads CODEX_HOME or
 // ~/.codex, plus folders picked before.
+// A CLI that is installed counts even before its folder exists: a fresh box has
+// no ~/.claude until something creates it, and adding the hook makes it.
 function candidateHomes(saved: Home[]): Home[] {
-  const found: Home[] = [...saved];
-  if (has('claude')) for (const d of [process.env.CLAUDE_CONFIG_DIR, join(homedir(), '.claude')]) if (d) found.push({ kind: 'claude', dir: resolve(d) });
+  const found: Home[] = saved.filter((h) => existsSync(h.dir));
+  if (has('claude')) {
+    const own = process.env.CLAUDE_CONFIG_DIR;
+    const usual = join(homedir(), '.claude');
+    for (const d of own ? [own, ...(existsSync(usual) ? [usual] : [])] : [usual]) found.push({ kind: 'claude', dir: resolve(d) });
+  }
   if (has('codex')) found.push({ kind: 'codex', dir: resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex')) });
-  return found.filter((h, i) => existsSync(h.dir) && found.findIndex((o) => o.dir === h.dir) === i);
+  return found.filter((h, i) => found.findIndex((o) => o.dir === h.dir) === i);
 }
 
-// Vaults already on this Mac, for example one VoidLens keeps.
+// Vaults already on this machine, for example one VoidLens keeps.
 const knownVaults = (saved?: string) =>
   [saved, join(homedir(), 'memory'), join(homedir(), '.voidlens', 'memory')].filter((d, i, all): d is string => !!d && isVault(d) && all.indexOf(d) === i);
 
@@ -41,7 +47,7 @@ async function chooseVault(ui: Ui, saved?: string): Promise<string> {
   ];
   const picked = await ui.select('Where should memory live?', choices, saved ?? existing[0] ?? fresh);
   if (picked !== OTHER) return picked;
-  return resolve(expandHome((await ui.path('Vault folder (made if missing)', { initial: homedir() + '/' })).trim()));
+  return resolve(expandHome((await ui.path('Vault folder (made if missing)', {})).trim()));
 }
 
 const skillDir = (configDir: string) => join(memoryDir(configDir), 'skill');
@@ -195,7 +201,7 @@ const memory: Tool = {
     const { ui } = ctx;
     const saved = readMemoryConfig(ctx.configDir);
     const candidates = candidateHomes(saved?.homes ?? []);
-    if (!candidates.length) throw new Error('install Claude Code or Codex first');
+    if (!candidates.length) throw new Error('install Claude Code or Codex first (neither was found on this machine)');
 
     const vault = await chooseVault(ui, saved?.vault);
     const made = scaffold(vault);
