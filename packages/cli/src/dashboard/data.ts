@@ -42,6 +42,8 @@ export interface AgentsStatus {
   parked: { card: string; reason?: string }[];
   // Latest run per card that failed, process deaths included; older agents print none.
   failed?: { card: string; reason?: string }[];
+  // What needs the owner, when the agents tool works it out itself; older agents print none.
+  needsYou?: unknown[];
   interrupted: string[];
   // Scheduled jobs and how they last did; older agents print none.
   jobs?: JobStatus[];
@@ -336,6 +338,9 @@ export class Poller {
       return null;
     }
   };
+
+  // An added tool, loaded from disk like the poll does (never downloaded).
+  toolFor = (name: string): Promise<Tool> => this.load(name);
 
   helpText = async (name: string): Promise<string> => {
     try {

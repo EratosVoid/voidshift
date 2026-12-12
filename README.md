@@ -210,6 +210,40 @@ Setup also asks what the runner does to agent commits before it pushes them:
 remove AI co-author lines, and add `Signed-off-by` for repos that ask for a
 DCO. Only the new commits of that step are rewritten, never pushed ones.
 
+## Web page
+
+`vsf serve` opens a local web page for your agents. Home shows only what needs
+you, with Retry, Dismiss and Open PR. Work lists runs and each run's steps and
+logs. Automations draws every workflow as a flowchart, with the loops a
+"changes needed" verdict takes. Schedule, Health, Tools and Settings are there
+too.
+
+It shows and does what the CLI already does and nothing more: every button runs
+one existing command, and the command is shown on hover and in each message.
+
+```sh
+vsf serve                  # http://127.0.0.1:4790
+vsf serve --port 5000
+```
+
+It listens on `127.0.0.1` only. Requests whose `Host` or `Origin` is not this
+server are refused, and actions need a custom header, so another website in
+your browser cannot drive it.
+
+To open it from your phone or another machine, let Tailscale proxy it, then
+tell `vsf serve` the name you will use so that `Host` is accepted:
+
+```sh
+tailscale serve --bg 4790
+vsf serve --host-name my-mac.my-tailnet.ts.net
+```
+
+`--host-name` can be repeated or comma separated. Tailscale keeps the page
+private to your tailnet; VoidShift adds no login of its own, so do not expose
+the port any other way. Adding and removing a tool from the page works for
+tools that ask nothing; one that needs a question (a key, a password) tells you
+to run the command in a terminal.
+
 ## What to know
 
 - **Your own logins.** Agents run the official `claude` and `codex` CLIs you
@@ -238,6 +272,7 @@ vsf config set KEY VALUE       # e.g. vsf config set agents.models.dev opus
 vsf config edit [tool]         # edit settings in $EDITOR, checked before saving
 vsf update                     # update VoidShift and every tool you added
 vsf tools                      # list tools
+vsf serve                      # a local web page for your agents
 
 Read commands take `--json`. Workflow and project names can be shortened to
 any unique start, e.g. `tether` for `tether-relay-build`.
