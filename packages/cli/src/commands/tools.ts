@@ -1,7 +1,7 @@
 import { context, readConfig, writeConfig } from '../config.ts';
 import { fetchTool, loadTool } from '../loader.ts';
 import { findTool, registry, unavailable, type ToolEntry } from '../registry.ts';
-import type { Tool } from '../tool.ts';
+import type { Tool, ToolContext } from '../tool.ts';
 import { needsTerminal, wantsHelp } from './args.ts';
 
 export function listTools(): number {
@@ -25,27 +25,25 @@ function lookup(name: string | undefined, verb: string): ToolEntry | null {
   return tool ?? null;
 }
 
-export async function addTool(name: string | undefined): Promise<number> {
-  if (needsTerminal('add', 'Run it in a terminal.')) return 2;
-  const entry = lookup(name, 'add');
-  if (!entry) return 2;
+// Install and uninstall, without the terminal check, so `vsf serve` can run
+// them with a context that cannot prompt. `say` receives the failure lines.
+export async function installTool(entry: ToolEntry, ctx: ToolContext, say: (line: string) => void = console.error): Promise<number> {
   if (entry.status === 'planned') {
-    console.error(`${entry.name} is not released yet.`);
+    say(`${entry.name} is not released yet.`);
     return 1;
   }
   if (unavailable(entry)) {
-    console.error(`${entry.name} runs on macOS only.`);
+    say(`${entry.name} runs on macOS only.`);
     return 1;
   }
-  const ctx = context();
   if (!fetchTool(entry, ctx.configDir)) {
-    console.error(`could not download ${entry.pkg}`);
+    say(`could not download ${entry.pkg}`);
     return 1;
   }
   try {
     await (await loadTool(entry, ctx.configDir)).install(ctx);
   } catch (err) {
-    console.error(`${entry.name}: ${(err as Error).message}`);
+    say(`${entry.name}: ${(err as Error).message}`);
     return 1;
   }
   const config = readConfig();
@@ -53,20 +51,28 @@ export async function addTool(name: string | undefined): Promise<number> {
   return 0;
 }
 
-export async function removeTool(name: string | undefined): Promise<number> {
-  if (needsTerminal('remove', 'Run it in a terminal.')) return 2;
-  const entry = lookup(name, 'remove');
-  if (!entry) return 2;
-  const ctx = context();
+export async function uninstallTool(entry: ToolEntry, ctx: ToolContext, say: (line: string) => void = console.error): Promise<number> {
   const config = readConfig();
   if (!config.tools.includes(entry.name)) {
-    console.error(`${entry.name} is not added.`);
+    say(`${entry.name} is not added.`);
     return 1;
   }
   await (await loadTool(entry, ctx.configDir)).uninstall(ctx);
   writeConfig({ ...config, tools: config.tools.filter((t) => t !== entry.name) });
-  console.log(`${entry.name} removed.`);
+  ctx.log(`${entry.name} removed.`);
   return 0;
+}
+
+export async function addTool(name: string | undefined): Promise<number> {
+  if (needsTerminal('add', 'Run it in a terminal.')) return 2;
+  const entry = lookup(name, 'add');
+  return entry ? installTool(entry, context()) : 2;
+}
+
+export async function removeTool(name: string | undefined): Promise<number> {
+  if (needsTerminal('remove', 'Run it in a terminal.')) return 2;
+  const entry = lookup(name, 'remove');
+  return entry ? uninstallTool(entry, context()) : 2;
 }
 
 const INTERNAL = ['tick', 'recall', 'steps'];
