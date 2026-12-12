@@ -7,6 +7,7 @@ export interface FlowNode {
   label: string;
   hint: string;
   output?: string;
+  kind?: 'agent' | 'command';
 }
 
 export interface Flow {
@@ -18,10 +19,11 @@ export interface Flow {
 
 // Same rule as the runner: a verdict block (steps in a row that give a verdict)
 // goes back to the nearest step before it that makes a plan or commits.
-export function flowOf(w: Pick<WorkflowItem, 'steps' | 'maxRounds'>, catalog: StepsCatalog | null): Flow {
-  const nodes: FlowNode[] = w.steps.map((id) => {
+export function flowOf(w: Pick<WorkflowItem, 'steps' | 'maxRounds' | 'stepInfo'>, catalog: StepsCatalog | null): Flow {
+  const nodes: FlowNode[] = w.steps.map((id, i) => {
     const known = catalog?.steps.find((s) => s.id === id);
-    return { id, label: known?.label ?? id, hint: known?.hint ?? '', output: known?.output };
+    const info = w.stepInfo?.[i];
+    return { id, label: info?.label ?? known?.label ?? id, hint: known?.hint ?? '', output: info?.output ?? known?.output, kind: info?.kind ?? (known ? 'agent' : undefined) };
   });
   const loops: Flow['loops'] = [];
   const producer = (n: FlowNode) => n.output === 'plan' || n.output === 'commits';

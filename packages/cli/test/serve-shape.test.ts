@@ -76,6 +76,24 @@ test('steps the catalog does not know draw no loop', () => {
   assert.deepEqual(flowOf({ steps: ['vs-qa'], maxRounds: 1 }, catalog).loops, []);
 });
 
+test('custom steps take their kind, label and output from the workflow, so their loops draw too', () => {
+  const f = flowOf(
+    {
+      steps: ['hull', 'sea-trial', 'post'],
+      maxRounds: 3,
+      stepInfo: [
+        { id: 'hull', label: 'Hull', kind: 'agent', output: 'commits' },
+        { id: 'sea-trial', label: 'Sea trial', kind: 'agent', output: 'verdict' },
+        { id: 'post', label: 'post', kind: 'command', output: 'report' },
+      ],
+    },
+    catalog,
+  );
+  assert.deepEqual(f.loops, [{ from: 1, to: 0 }]);
+  assert.deepEqual(f.nodes.map((n) => n.kind), ['agent', 'agent', 'command']);
+  assert.equal(f.nodes[1]!.label, 'Sea trial');
+});
+
 test('triggers read as plain words', () => {
   assert.equal(cronWords('30 18 * * *'), 'Every day at 18:30');
   assert.equal(cronWords('0 5 * * 1-5'), 'Weekdays at 05:00');

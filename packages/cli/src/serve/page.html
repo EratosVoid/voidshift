@@ -744,7 +744,7 @@ function plainJs(r){
 }
 
 /* -------- Automations (read only) -------- */
-const flowChips=w=>`<div class="flow">${w.flow.nodes.map(n=>`<span class="chip-c">${esc(n.label)}</span>`).join('')}</div>`;
+const flowChips=w=>`<div class="flow">${w.flow.nodes.map(n=>n.kind=='command'?`<span class="chip-c">${esc(n.label)}</span>`:`<span class="chip-a">${ic('spark')}${esc(n.label)}</span>`).join('')}</div>`;
 const lastOf=w=>w.latest?{o:w.latest.outcome,at:w.latest.startedAt}:null;
 function automations(){
   if(!ST)return '';

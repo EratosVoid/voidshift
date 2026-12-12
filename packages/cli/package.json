@@ -1,6 +1,6 @@
 {
   "name": "@voidlabs.gg/voidshift",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Tools that help you run your own box (a VPS, Docker or your own Mac or Linux machine): automations that keep running, scheduled scripts and AI agents, all opt in.",
   "license": "Apache-2.0",
   "repository": {

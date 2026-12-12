@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { AGENTS, AGENT_FILE, STEPS, TEMPLATES, isProducer, agentFolders, agentsDir, describeSteps, describeTrigger, describeTriggers, describeWorkflow, stepEnabled, stepId, visibleAgents, readAgentsConfig, writeAgentsConfig, workspaceOf, DEFAULTS, DEFAULT_WORKSPACE, WORKSPACE_NAME, type AgentsConfig, type Project, type Step, type StepId, type Trigger, type Workflow } from './config.ts';
+import { AGENTS, AGENT_FILE, STEPS, TEMPLATES, isProducer, agentFolders, agentsDir, describeSteps, describeTrigger, describeTriggers, describeWorkflow, stepEnabled, stepId, visibleAgents, readAgentsConfig, resolveStep, writeAgentsConfig, workspaceOf, DEFAULTS, DEFAULT_WORKSPACE, WORKSPACE_NAME, type AgentsConfig, type Project, type Step, type StepId, type Trigger, type Workflow } from './config.ts';
 import { controlChecks, controlCommands, controlUsage } from './control.ts';
 import { setRunnerWanted, setTrackerAuth } from './state.ts';
 import { keyStore, looksLikeLinearKey, readLinearKey, readSecret, storeLinearKey, storeSecret } from './secrets.ts';
@@ -1338,7 +1338,23 @@ const agents: Tool = {
       const p = begin('workflows', args, { json: { type: 'boolean' } }, ctx);
       if (typeof p === 'number') return p;
       const config = readAgentsConfig(ctx.configDir);
-      if (p.values.json) out(ctx, Object.entries(config.workflows).map(([name, w]) => ({ name, ...w, steps: w.steps.map(stepId) })));
+      if (p.values.json)
+        out(
+          ctx,
+          Object.entries(config.workflows).map(([name, w]) => ({
+            name,
+            ...w,
+            steps: w.steps.map(stepId),
+            stepInfo: w.steps.map((s) => {
+              try {
+                const r = resolveStep(s, config, config.folders?.[name]);
+                return { id: r.id, label: r.label, kind: r.command ? 'command' : 'agent', output: r.output };
+              } catch {
+                return { id: stepId(s), label: stepId(s), kind: 'agent', output: undefined };
+              }
+            }),
+          })),
+        );
       else if (!Object.keys(config.workflows).length) ctx.log('No workflows yet. vsf agents workflow add creates one.');
       else listWorkflows(config, ctx);
       return 0;
