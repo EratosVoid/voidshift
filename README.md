@@ -75,7 +75,8 @@ of your own, then `vs-qa-verified` or `vs-parked`) and the round (`vs-v1`,
 one final comment.
 
 ```sh
-vsf agents status                  # runner, the card each workspace is on, parked cards
+vsf agents status [--json]         # what needs you first, then the runner and the card each workspace is on
+vsf agents dismiss ENG-1 | --older 7d  # hide what needs you until it fails again
 vsf agents run ENG-123 [--from qa] # run one card now, in this terminal
 vsf agents start | stop | restart  # the background runner (stop cancels its cards)
 vsf agents pause | resume          # pick up no new cards for a while
@@ -149,11 +150,22 @@ hands cards on: every `HANDOFF: ENG-12` line in its output queues that card for
 the named workflow, which runs it as a run of its own, label or not. The card
 leaves the queue once its run has started.
 
-Scheduled runs are jobs: `vsf agents status` shows one line per job, the Runs
-list keeps to card runs (`vsf agents runs --jobs` lists the scheduled ones), and
-a scheduled run that opened no pull request removes its worktree and branch. A
-run whose process ends without an outcome is closed as failed on the runner's
-next pass.
+Scheduled runs are jobs: the Runs list keeps to card runs (`vsf agents runs
+--jobs` lists the scheduled ones), and a scheduled run that opened no pull
+request removes its worktree and branch. A job whose last run failed shows in
+the needs-you list of `vsf agents status`.
+
+`vsf agents status` leads with what needs you: a card whose latest run is parked
+or failed, a scheduled job whose last run failed, and problems that will stop
+work (the engine login failing or ending within a week, the 5 hour window held).
+Each item says what happened in plain words; `vsf agents dismiss` hides one until
+that card or job fails again. A run cut off by a restart, an update or a killed
+step is recorded as interrupted, not failed, and queued again once on the
+runner's next pass; one cut off twice is failed. `vsf agents stop` and `cancel`
+cancel instead. When an agent ends without a `RESULT:` line it is asked for one
+in the same session (Claude) before the run parks. Workflows whose projects
+share one repo folder take a lock in its git dir around fetch and worktree
+changes.
 
 ### memory
 
