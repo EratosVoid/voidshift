@@ -199,9 +199,10 @@ export function writePending(configDir: string, pending: Pending[]): void {
 
 // One card's pass through a workflow, saved as run.json in its run folder.
 // The runner alone writes it. verified: a card run whose checks all passed.
-// done: a scheduled run that finished. failed: a step's process failed, or the
-// run ended without finishing.
-export type Outcome = 'running' | 'verified' | 'done' | 'changes' | 'parked' | 'failed' | 'cancelled';
+// done: a scheduled run that finished. failed: a step's process failed on its
+// own. interrupted: the runner stopped, or a step's process was killed, before
+// the run finished; the runner queues the card again once.
+export type Outcome = 'running' | 'verified' | 'done' | 'changes' | 'parked' | 'failed' | 'cancelled' | 'interrupted';
 
 // Tokens and cost of one step, or added up over a run. Codex steps carry only
 // the model. Cost is what Claude reports, an estimate.
@@ -286,6 +287,8 @@ export interface RunRecord {
   startedAt: string;
   endedAt?: string;
   usage?: RunUsage;
+  // When an interrupted run's card was put back in the queue.
+  requeuedAt?: string;
 }
 
 export const runsDir = (configDir: string) => join(agentsDir(configDir), 'runs');
@@ -402,8 +405,12 @@ export function lastSeen(run: RunRecord): string {
 
 export const STOPPED_REASON = 'The run stopped without finishing: its process ended before it could record an outcome.';
 
+// Written into a run folder by cancel and stop, so the run's process can tell
+// the owner ending it from the runner being restarted or shut down.
+export const ownerCancelFile = (runDir: string) => join(runDir, 'owner-cancel');
+
 // Closes runs that say "running" while no live run holds them: their process
-// is gone, so they failed. `live` is the run folders live runs hold, and
+// is gone, so they were cut off. They are recorded as interrupted, not failed. `live` is the run folders live runs hold, and
 // `cards` the cards of live runs whose lock names no folder. Returns the cards closed.
 export function closeStale(configDir: string, live: { runDir?: string; card?: string }[]): string[] {
   const closed: string[] = [];
@@ -413,7 +420,7 @@ export function closeStale(configDir: string, live: { runDir?: string; card?: st
     if (live.some((l) => (l.runDir ? l.runDir === e.dir : l.card === e.card))) continue;
     const steps = r.steps.map((s) => (s.endedAt ? s : { ...s, endedAt: lastSeen(r), result: s.result ?? 'stopped' }));
     try {
-      writeRun(e.dir, { ...r, steps, outcome: 'failed', reason: r.reason ?? STOPPED_REASON, endedAt: lastSeen({ ...r, steps }) });
+      writeRun(e.dir, { ...r, steps, outcome: 'interrupted', reason: r.reason ?? STOPPED_REASON, endedAt: lastSeen({ ...r, steps }) });
       closed.push(e.card);
     } catch {
       // the folder is gone

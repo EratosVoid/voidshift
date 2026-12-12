@@ -52,8 +52,8 @@ test('isInterrupted flags running records that are not live', () => {
   assert.equal(isInterrupted(e, []), true);
   assert.equal(isInterrupted(e, [{ pid: 1, card: 'ENG-12', runDir: '/x' }]), false);
   assert.equal(isInterrupted(e, [{ pid: 1, card: 'ENG-3', runDir: '/y', workspace: 'a' }, { pid: 2, card: 'ENG-12', runDir: '/x', workspace: 'b' }]), false, 'a second live run');
-  assert.match(formatRunLine(e), /failed/);
-  assert.equal(shownOutcome(e, []), 'failed');
+  assert.match(formatRunLine(e), /interrupted/);
+  assert.equal(shownOutcome(e, []), 'interrupted');
   assert.equal(shownOutcome(e, [{ pid: 1, card: 'ENG-12', runDir: '/x' }]), 'running');
 });
 
@@ -208,7 +208,7 @@ test('show lists tokens and cost per step and a total', async () => {
 test('a stale run shows its duration up to the last sign of life', () => {
   const steps = [{ step: 'vs-dev', label: 'Dev', startedAt: '2026-10-20T10:00:00.000Z', endedAt: '2026-10-20T10:07:00.000Z' }];
   const e: RunEntry = { card: 'ENG-12', stamp: 'x', dir: '/x', record: record({ outcome: 'running', endedAt: undefined, steps }), logs: [] };
-  assert.match(formatRunLine(e, Date.parse('2026-10-21T10:00:00.000Z'), []), /failed  7m$/);
+  assert.match(formatRunLine(e, Date.parse('2026-10-21T10:00:00.000Z'), []), /interrupted  7m$/);
 });
 
 // Writes a run folder with a record.
@@ -258,8 +258,8 @@ test('status lists failed cards from their latest run only, and ignores cron run
   writeRunFixture(configDir, 'CRON-1', '2026-10-21T10-00-00-000Z', cronRun('failed', 5));
   assert.equal(await controlCommands.status!(['--json'], ctx), 0);
   const out = JSON.parse(logs.join('\n'));
-  assert.deepEqual(out.failed.map((f: { card: string }) => f.card).sort(), ['ENG-2', 'ENG-3']);
-  assert.deepEqual(out.interrupted, []);
+  assert.deepEqual(out.failed.map((f: { card: string }) => f.card), ['ENG-2']);
+  assert.deepEqual(out.interrupted, ['ENG-3']);
   assert.equal(out.failed.find((f: { card: string }) => f.card === 'ENG-2').reason, 'Bad build.');
 });
 

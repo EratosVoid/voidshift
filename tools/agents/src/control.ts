@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS, agentsDir, isCardTrigger, readAgentsConfig, workspaceOf, workspacesInUse, type AgentsConfig, type Tracker as Kind } from './config.ts';
-import { STOPPED_REASON, formatDuration, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readWindow, setPaused, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
+import { STOPPED_REASON, formatDuration, ownerCancelFile, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readWindow, setPaused, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
 import { windowHold, windowLine } from './usage.ts';
 import { runnerService } from './service.ts';
 import { TRACKERS, trackersFor, type Tracker, type Trackers } from './tracker.ts';
@@ -88,8 +88,8 @@ export function countRounds(steps: { result?: string }[]): number {
 export const isInterrupted = (e: RunEntry, live: Current[]): boolean =>
   e.record?.outcome === 'running' && !live.some((l) => (l.runDir ? l.runDir === e.dir : l.card === e.card));
 
-// The record's outcome, except a run cut off without a live process, which failed.
-export const shownOutcome = (e: RunEntry, live: Current[]): string => (isInterrupted(e, live) ? 'failed' : e.record!.outcome);
+// The record's outcome, except a run cut off without a live process, which was interrupted.
+export const shownOutcome = (e: RunEntry, live: Current[]): string => (isInterrupted(e, live) ? 'interrupted' : e.record!.outcome);
 
 export function formatRunLine(e: RunEntry, now = Date.now(), live: Current[] = []): string {
   const r = e.record;
@@ -133,7 +133,7 @@ const USAGE: Record<string, string> = {
   status: 'status [--json]   Runner, the card each workspace is on, failed and parked cards, scheduled jobs and workflows',
   start: 'start   Start the background runner',
   stop: 'stop   Stop the runner and cancel the cards it is working on',
-  restart: 'restart   Stop and start the runner',
+  restart: 'restart   Stop and start the runner; runs it cuts off are queued again once',
   pause: 'pause   Pick up no new cards; a card in progress carries on',
   resume: 'resume   Pick up new cards again',
   run: 'run [CARD] [--workflow W] [--from STEP]   Run now instead of waiting for the next minute; a named card skips the pause, the cap and the window hold',
@@ -197,9 +197,21 @@ export interface CancelDeps {
   cancelCard: (card: string, label: string, source: Kind) => Promise<boolean>;
 }
 
+// Tells a run's process that the owner is ending it, so it records the run as
+// cancelled and not as cut off by the runner stopping (which is queued again).
+function markOwnerCancel(c: Current): void {
+  if (!c.runDir) return;
+  try {
+    writeFileSync(ownerCancelFile(c.runDir), new Date().toISOString() + '\n');
+  } catch {
+    // the run folder is gone
+  }
+}
+
 // Ends the work behind the lock. Only ever signals a pid that is our runner.
 export async function cancelCurrent(ctx: ToolContext, c: Current, deps: CancelDeps): Promise<void> {
   if (deps.ours(c.pid)) {
+    markOwnerCancel(c);
     // The runner's own handler takes the working label off the card.
     try {
       deps.kill(c.pid, 'SIGTERM');
@@ -286,12 +298,18 @@ async function startCmd(ctx: ToolContext): Promise<number> {
   return 0;
 }
 
-async function stopCmd(ctx: ToolContext): Promise<number> {
+// A stop is the owner ending the runs, so they are cancelled. A restart only
+// stops the runner: the runs it cuts off are recorded as interrupted and the
+// next pass queues them again.
+async function stopCmd(ctx: ToolContext, cancelRuns = true): Promise<number> {
+  if (cancelRuns) for (const c of workspaceLocks(ctx.configDir)) if (ours(c.pid)) markOwnerCancel(c);
   runnerService().stop(ctx.home);
-  // Stopping the runner may have stopped its runs; finish or tidy up whatever the locks still name.
-  for (const c of workspaceLocks(ctx.configDir)) await cancelCurrent(ctx, c, realDeps(ctx));
-  const c = readCurrent(ctx.configDir);
-  if (c) await cancelCurrent(ctx, c, realDeps(ctx));
+  if (cancelRuns) {
+    // Stopping the runner may have stopped its runs; finish or tidy up whatever the locks still name.
+    for (const c of workspaceLocks(ctx.configDir)) await cancelCurrent(ctx, c, realDeps(ctx));
+    const c = readCurrent(ctx.configDir);
+    if (c) await cancelCurrent(ctx, c, realDeps(ctx));
+  }
   ctx.log('Runner stopped.');
   return 0;
 }
@@ -380,7 +398,7 @@ const status = guard(async (args, ctx) => {
     seen.add(e.card);
     if (e.record?.outcome === 'parked') parked.push({ card: e.card, reason: e.record.reason });
     else if (e.record?.outcome === 'failed') failed.push({ card: e.card, reason: e.record.reason });
-    else if (isInterrupted(e, live)) failed.push({ card: e.card, reason: e.record?.reason ?? STOPPED_REASON });
+    else if (e.record?.outcome === 'interrupted' || isInterrupted(e, live)) interrupted.push(e.card);
   }
   const jobs = jobSummaries(config, all, live);
   const workflows = Object.keys(config.workflows).length;
@@ -428,9 +446,9 @@ const stop = guard(async (args, ctx) => {
 const restart = guard(async (args, ctx) => {
   const p = parse('restart', args, {}, ctx);
   if (typeof p === 'number') return p;
-  await stopCmd(ctx);
+  await stopCmd(ctx, false);
   const code = await startCmd(ctx);
-  if (!code) ctx.log('Runner restarted.');
+  if (!code) ctx.log('Runner restarted. Runs it cut off are queued again.');
   return code;
 });
 
