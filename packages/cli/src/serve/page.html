@@ -592,7 +592,9 @@ const GROUPS=[
  ['Manage',[['tools','Tools','tools'],['health','Health','health'],['settings','Settings','settings']]]];
 const bp=()=>innerWidth<600?'p':innerWidth<1280?'t':'d';
 const railOn=()=>bp()=='t'?S.rail!='expanded':(S.rail=='closed');
-const needCount=()=>ST?ST.needsYou.length:0;
+// Matches vsf agents status: what is over a week old is folded away and not counted.
+const isOld=x=>x.kind!='box'&&!!x.at&&Date.now()-Date.parse(x.at)>7*864e5;
+const needCount=()=>ST?ST.needsYou.filter(x=>!isOld(x)).length:0;
 function chrome(r){
   const n=needCount(),rail=railOn(),host=ST?ST.host:'',ver=ST?ST.version:'';
   $('#app').className='app'+(rail?' rail':bp()=='t'?' ovl':'');
@@ -634,20 +636,20 @@ function needRow(it){
 }
 function home(){
   if(!ST)return '';
-  const items=ST.needsYou,n=items.length,a=ST.agents;
-  const word=!hasAgents()?'Agents is not added.':n==0?'All clear.':n==1?'One thing needs you.':n+' things need you.';
+  const items=ST.needsYou,a=ST.agents;
+  const fresh=items.filter(x=>!isOld(x)),oldies=items.filter(isOld),n=fresh.length;
+  const word=!hasAgents()?'Agents is not added.':n==0?(oldies.length?'Nothing new needs you.':'All clear.'):n==1?'One thing needs you.':n+' things need you.';
   const live=a?(a.running&&a.running.length?a.running:a.current&&a.current.card?[a.current]:[]):[];
   const nx=ST.schedule.find(e=>Date.parse(e.at)>Date.now());
   const sub=[ST.host,live.length?live.map(x=>x.card).join(', ')+' running':'nothing running',nx?`next: ${nx.workflow} ${dayName(nx.at)=='Today'?'':dayName(nx.at)+' '}${clock(nx.at)}`:'',a?'runner '+a.runner:''].filter(Boolean).join(' · ');
   const grp=(t,rows,extra)=>rows?`<section class="card"><div class="ch"><h2>${t}</h2>${extra||''}</div>${rows}</section>`:'';
-  const box=items.filter(x=>x.kind=='box'),cards=items.filter(x=>x.kind=='card'),jobs=items.filter(x=>x.kind=='job');
-  const recent=cards.filter(x=>!x.at||Date.now()-Date.parse(x.at)<7*864e5),older=cards.filter(x=>!recent.includes(x));
-  const show=S.showOld?cards:recent;
-  const foot=older.length?`<div class="foot"><span>${older.length} more from over a week ago, still open.</span><span class="facts"><button class="btn sm text" data-act="toggleold">${S.showOld?'Hide':'Show'}</button>${ST.caps.dismiss?`<button class="btn sm text" data-act="dismissold" data-n="${items.filter(x=>x.kind!='box'&&x.at&&Date.now()-Date.parse(x.at)>7*864e5).length}"${cmdAttr('vsf agents dismiss --older 7d')}${busy('dismissold')}>Dismiss those</button>`:''}</span></div>`:'';
-  const workCard=cards.length?`<section class="card"><div class="ch"><h2>Work</h2><span class="meta">${plural(cards.length,'card')} stuck or failed</span></div>${show.map(needRow).join('')}${foot}</section>`:'';
+  const vis=S.showOld?items:fresh;
+  const box=vis.filter(x=>x.kind=='box'),cards=vis.filter(x=>x.kind=='card'),jobs=vis.filter(x=>x.kind=='job');
+  const foot=oldies.length?`<div class="foot"><span>${oldies.length} more from over a week ago, still open.</span><span class="facts"><button class="btn sm text" data-act="toggleold">${S.showOld?'Hide':'Show'}</button>${ST.caps.dismiss?`<button class="btn sm text" data-act="dismissold" data-n="${oldies.length}"${cmdAttr('vsf agents dismiss --older 7d')}${busy('dismissold')}>Dismiss those</button>`:''}</span></div>`:'';
+  const workCard=cards.length||oldies.length?`<section class="card"><div class="ch"><h2>Work</h2><span class="meta">${plural(cards.length,'card')} stuck or failed</span></div>${cards.map(needRow).join('')}${foot}</section>`:'';
   let body;
   if(!hasAgents())body=noAgents();
-  else if(n)body=grp('Box',box.map(needRow).join(''))+workCard+grp('Automations',jobs.map(needRow).join(''));
+  else if(items.length)body=grp('Box',box.map(needRow).join(''))+workCard+grp('Automations',jobs.map(needRow).join(''));
   else body=`<section class="card"><div class="empty"><b>Nothing needs you.</b><br>Problems show up here the moment they happen. Everything else lives in Work, Schedule and Health.</div></section>`;
   return `${head(word,esc(sub))}${notices()}<div class="attn">${body}</div>`;
 }
