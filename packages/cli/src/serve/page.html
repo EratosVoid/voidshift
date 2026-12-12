@@ -176,6 +176,7 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:8px;padding:0 
 .nrow .l2{color:var(--muted);margin-top:2px}
 .acts{display:flex;gap:6px;flex:none;align-items:center}
 .foot{padding:12px 20px;border-top:1px solid var(--line);color:var(--muted);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.foot>span.facts{flex:none;display:flex;gap:4px;flex-wrap:wrap}
 .lrow{display:flex;gap:12px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line)}
 .legend{margin:0}
 .lrow:last-child{border-bottom:0}
@@ -642,7 +643,7 @@ function home(){
   const box=items.filter(x=>x.kind=='box'),cards=items.filter(x=>x.kind=='card'),jobs=items.filter(x=>x.kind=='job');
   const recent=cards.filter(x=>!x.at||Date.now()-Date.parse(x.at)<7*864e5),older=cards.filter(x=>!recent.includes(x));
   const show=S.showOld?cards:recent;
-  const foot=older.length?`<div class="foot"><span>${older.length} more from over a week ago, still open.</span><button class="btn sm text" data-act="toggleold">${S.showOld?'Hide':'Show'}</button></div>`:'';
+  const foot=older.length?`<div class="foot"><span>${older.length} more from over a week ago, still open.</span><span class="facts"><button class="btn sm text" data-act="toggleold">${S.showOld?'Hide':'Show'}</button>${ST.caps.dismiss?`<button class="btn sm text" data-act="dismissold" data-n="${items.filter(x=>x.kind!='box'&&x.at&&Date.now()-Date.parse(x.at)>7*864e5).length}"${cmdAttr('vsf agents dismiss --older 7d')}${busy('dismissold')}>Dismiss those</button>`:''}</span></div>`:'';
   const workCard=cards.length?`<section class="card"><div class="ch"><h2>Work</h2><span class="meta">${plural(cards.length,'card')} stuck or failed</span></div>${show.map(needRow).join('')}${foot}</section>`:'';
   let body;
   if(!hasAgents())body=noAgents();
@@ -957,6 +958,7 @@ document.addEventListener('click',async e=>{
   else if(a=='remove'){if(!await ask({title:'Remove '+n+'?',body:'Its settings and data stay on this machine. You can add it again any time.',cmd,label:'Remove',danger:true}))return;await act({action:'remove',tool:n},{key:'remove'+n,cmd})}
   else if(a=='doctor')await act({action:'doctor'},{cmd,done:'Checking again. Results show here in a moment.'});
   else if(a=='runnerlog'){S.busy.add('runnerlog');redraw();try{S.runnerLog=(await getJson('/api/runner-log?lines=100')).text}catch(err){S.runnerLog='Could not read the runner log: '+err.message}S.busy.delete('runnerlog');redraw()}
+  else if(a=='dismissold'){const c=Number(b.dataset.n)||0;if(!await ask({title:'Dismiss everything older than a week?',body:'This hides '+plural(c,'item')+' from over a week ago. Each one comes back if it fails again. Nothing is deleted.',cmd,label:'Dismiss those',keep:'Keep them'}))return;await act({action:'dismiss',older:'7d'},{key:'dismissold',cmd})}
   else if(a=='toggleold'){S.showOld=!S.showOld;redraw()}
   else if(a=='runpick'){return pickSheet()}
   else if(a=='moresheet'){return moreSheet()}

@@ -156,6 +156,18 @@ test('dismiss exists only when the agents version has it', async () => {
   backend.dismiss = true;
 });
 
+test('dismiss takes an age as its own action, and nothing else in its place', async () => {
+  const state = shapeState(await backend.snapshot());
+  const ok = planAction({ action: 'dismiss', older: '7d' }, state);
+  assert.ok(ok.ok && ok.plan.cmd === 'vsf agents dismiss --older 7d');
+  assert.equal(planAction({ action: 'dismiss', older: '36h' }, state).ok, true);
+  for (const older of ['7', '0d', '7d; ls', '--yes', 7, '', '1000d']) assert.equal(planAction({ action: 'dismiss', older }, state).ok, false, String(older));
+  assert.equal(planAction({ action: 'dismiss', older: '7d', id: 'ENG-2' }, state).ok, false);
+  backend.dismiss = false;
+  assert.equal(planAction({ action: 'dismiss', older: '7d' }, shapeState(await backend.snapshot())).ok, false);
+  backend.dismiss = true;
+});
+
 test('run goes out as its own process, and add refuses a tool this machine cannot run', async () => {
   const state = shapeState(await backend.snapshot());
   const run = planAction({ action: 'run', workflow: 'daily-report' }, state);

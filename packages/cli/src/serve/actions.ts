@@ -4,6 +4,7 @@
 import type { ServeState } from './state.ts';
 
 export const CARD_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const OLDER = /^[1-9][0-9]{0,2}[dh]$/;
 const DISMISS_ID = /^[A-Za-z0-9][A-Za-z0-9:._ -]{0,99}$/;
 
 export type Plan =
@@ -44,6 +45,12 @@ export function planAction(body: unknown, state: Pick<ServeState, 'workflows' | 
     }
     case 'dismiss': {
       if (!state.caps.dismiss) return bad('This agents version has no dismiss command.');
+      // Everything older than an age, like 7d or 36h.
+      if (b.older !== undefined) {
+        const older = str(b.older);
+        if (b.id !== undefined || !older || !OLDER.test(older)) return bad('Give an age like 7d or 36h.');
+        return agents('dismiss', ['--older', older]);
+      }
       const id = str(b.id);
       if (!id || !DISMISS_ID.test(id)) return bad('Give the id of an item on Home.');
       if (!state.needsYou.some((x) => x.id === id)) return bad('That item is not on Home.');
