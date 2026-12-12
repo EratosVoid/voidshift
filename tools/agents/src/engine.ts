@@ -70,6 +70,19 @@ export function engineArgs(o: RunOptions, outFile: string): { cmd: string; args:
   return { cmd: 'codex', args };
 }
 
+// Raised on Linux for every step process. When memory runs out the kernel
+// kills the process it scores worst, so an agent step (and the builds and test
+// runs it starts, which inherit this) goes before the runner that supervises it.
+// Raising the score needs no privilege.
+export const STEP_OOM_SCORE = 500;
+
+// The command to start for a step. On Linux it first raises the step's OOM
+// score, then becomes the real command, so the pid and process group are the same.
+export function guardStep(cmd: string, args: string[], platform: NodeJS.Platform = process.platform): { cmd: string; args: string[] } {
+  if (platform !== 'linux') return { cmd, args };
+  return { cmd: 'sh', args: ['-c', `{ echo ${STEP_OOM_SCORE} > /proc/self/oom_score_adj; } 2>/dev/null; exec "$@"`, 'sh', cmd, ...args] };
+}
+
 // Agent processes running now, so a cancel can stop them.
 const children = new Set<ChildProcess>();
 // Process groups to signal. A group stays here after its leader exits, until
@@ -209,7 +222,8 @@ export function runAgent(o: RunOptions): Promise<AgentResult> {
     // The runner recalls memory for the card itself; the recall hook would
     // match on the whole prompt, skill text included.
     const env = { ...process.env, VOIDSHIFT_RECALL: 'off' };
-    const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const guarded = guardStep(cmd, args);
+    const child = spawn(guarded.cmd, guarded.args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     track(child);
     // Claude's JSON comes at exit, so it is held and logged as text then.
     let stdout = '';
@@ -275,7 +289,8 @@ export function runCommand(o: { command: string; cwd: string; logFile: string; t
   log.write(`$ ${o.command}\n\n`);
 
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', o.command], { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const guarded = guardStep('sh', ['-c', o.command]);
+    const child = spawn(guarded.cmd, guarded.args, { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     track(child);
     let stdout = '';
     child.stdout.on('data', (d) => {

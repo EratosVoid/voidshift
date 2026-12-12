@@ -69,3 +69,7 @@ test('doctor fails for root and warns when the runner user has sudo', () => {
   assert.equal(sudoCheck(fake('vsf', 0), 1000).status, 'warn', 'NOPASSWD sudo without an admin group');
   assert.equal(sudoCheck(fake('vsf docker', 1), 1000).status, 'ok');
 });
+
+test('the service unit lets the runner outlive an agent the OOM killer took', () => {
+  assert.match(serviceUnit(['/usr/bin/node'], {}, '/l'), /^OOMPolicy=continue$/m);
+});

@@ -42,6 +42,10 @@ ${vars.join('\n')}
 StandardOutput=append:${logPath}
 StandardError=append:${logPath}
 TimeoutStartSec=infinity
+# When memory runs out the kernel kills one process. The default (stop) then
+# stops the whole unit, runner and every card run with it; continue lets the
+# runner outlive a killed agent and record that step as interrupted.
+OOMPolicy=continue
 `;
 }
 
