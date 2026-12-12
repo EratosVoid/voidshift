@@ -9,6 +9,8 @@ export const usages: Record<string, string> = {
   doctor: 'Usage: vsf doctor [--json]\n\nCheck this Mac is ready. Exits 1 when a check fails.',
   config:
     'Usage:\n  vsf config [tool] [--json]     Show saved settings\n  vsf config get KEY             Print one setting, e.g. awake.battery\n  vsf config set KEY VALUE       Change a setting (VALUE is JSON, or plain text)\n                                 Negative numbers: vsf config set KEY -- -5\n  vsf config unset KEY           Remove a setting\n  vsf config edit [tool]         Edit a tool\'s settings in $EDITOR',
+  serve:
+    'Usage: vsf serve [--port N] [--host-name NAME]\n\nOpen a local web page for your agents: what needs you, runs, automations, schedule, health and tools.\nIt shows and does what the CLI already does, and listens on 127.0.0.1 only (default port 4790).\nTo reach it from your other devices run tailscale serve --bg PORT, then start with\n--host-name <this-machine>.<your-tailnet>.ts.net so that name is accepted (repeat or comma separate for more).',
   tools: 'Usage: vsf tools\n\nList available tools.',
   add: 'Usage: vsf add <tool>\n\nInstall and set up a tool.',
   remove: 'Usage: vsf remove <tool>\n\nTake a tool down and uninstall it.',
@@ -29,6 +31,7 @@ Usage
   vsf config [tool] [--json]   Show saved settings
   vsf config get|set|unset KEY [VALUE]
   vsf config edit [tool]       Edit a tool's settings in $EDITOR
+  vsf serve [--port N]         Web page for your agents, on this machine
   vsf tools                    List available tools
   vsf add|remove <tool>        Install or take down a tool
   vsf update                   Update VoidShift and every tool you added

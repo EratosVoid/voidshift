@@ -3,6 +3,7 @@ import { readConfig } from './config.ts';
 import { config } from './commands/config.ts';
 import { doctor } from './commands/doctor.ts';
 import { help, mainHelp, usages } from './commands/help.ts';
+import { serve } from './commands/serve.ts';
 import { setup, setupCommand } from './commands/setup.ts';
 import { status } from './commands/status.ts';
 import { update } from './commands/update.ts';
@@ -42,6 +43,8 @@ async function main(argv: string[]): Promise<number> {
       return doctor(rest);
     case 'config':
       return config(rest);
+    case 'serve':
+      return serve(rest);
     case 'tools':
       return listTools();
     case 'add':
