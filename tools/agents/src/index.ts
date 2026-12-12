@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, AGENT_FILE, STEPS, TEMPLATES, isProducer, agentFolders, agentsDir, describeSteps, describeTrigger, describeTriggers, describeWorkflow, stepEnabled, stepId, visibleAgents, readAgentsConfig, writeAgentsConfig, workspaceOf, DEFAULTS, DEFAULT_WORKSPACE, WORKSPACE_NAME, type AgentsConfig, type Project, type Step, type StepId, type Trigger, type Workflow } from './config.ts';
 import { controlChecks, controlCommands, controlUsage } from './control.ts';
+import { setRunnerWanted, setTrackerAuth } from './state.ts';
 import { keyStore, looksLikeLinearKey, readLinearKey, readSecret, storeLinearKey, storeSecret } from './secrets.ts';
 import { TRACKERS } from './tracker.ts';
 import { createVoidTrack } from './voidtrack.ts';
@@ -111,6 +112,7 @@ async function verifyAndStore(configDir: string, key: string, info: (l: string) 
       warn(`${name} accepted the key but it could not be stored in ${keyStore()}.`);
       return null;
     }
+    setTrackerAuth(configDir, kind, null);
     info(`${name} connected as ${me.name}. Key stored in ${keyStore()}.`);
     return me.name;
   } catch (err) {
@@ -226,7 +228,7 @@ async function promptProject(ui: Ui, config: AgentsConfig, current: { name?: str
         'repo name',
         repos.includes(resolve(process.cwd())) ? resolve(process.cwd()) : undefined,
       );
-      path = resolve(expandHome(picked === TYPE ? (await ui.path('Repo path', { initial: homedir() + '/', validate: check })).trim() : picked));
+      path = resolve(expandHome(picked === TYPE ? (await ui.path('Repo path', { validate: check })).trim() : picked));
     }
   }
   const name = current.name ?? (await ui.text('Name for this project', { initial: basename(path), validate: (v) => (!v.trim() ? 'Required' : !allowExisting && config.projects[v.trim()] ? 'Pick a new name' : undefined) })).trim();
@@ -251,6 +253,12 @@ async function promptProject(ui: Ui, config: AgentsConfig, current: { name?: str
   return { name, project };
 }
 
+// What `vsf remove agents` leaves behind, in words that match this setup.
+export function keptLine(configDir: string, platform: NodeJS.Platform = process.platform): string {
+  const keys = [readSecret(configDir, 'linear', platform) ? 'the Linear key' : '', readSecret(configDir, 'voidtrack', platform) ? 'the VoidTrack key' : ''].filter(Boolean);
+  return `Config, workflows and run history were kept${keys.length ? `, and ${keys.join(' and ')}` : ''}.`;
+}
+
 const describeProject = (config: AgentsConfig, name: string) => {
   const p = config.projects[name]!;
   const used = workflowsUsing(config, name);
@@ -262,7 +270,7 @@ const describeProject = (config: AgentsConfig, name: string) => {
 async function setupProjects(ui: Ui, config: AgentsConfig, log: (l: string) => void): Promise<void> {
   const names = Object.keys(config.projects);
   if (names.length) log(`Projects: ${names.map((n) => `${n} (${tilde(config.projects[n]!.path)})`).join(', ')}`);
-  else log('A project is a repo on this Mac where agents do the work. Add one now; workflows run in it.');
+  else log('A project is a repo on this machine where agents do the work. Add one now; workflows run in it.');
   let more = names.length === 0 || (await ui.confirm('Add a project?', false));
   while (more) {
     const { name, project } = await promptProject(ui, config, {}, false, true);
@@ -1262,15 +1270,17 @@ const agents: Tool = {
 
     if (Object.keys(config.workflows).length && (await ui.confirm('Start the background runner now? Every minute it checks for cards and schedules that start your workflows.'))) {
       const ok = runnerService().start(ctx.home, [...ctx.selfCommand, 'agents', 'tick'], join(agentsDir(ctx.configDir), 'runner.log'));
+      if (ok) setRunnerWanted(ctx.configDir, true);
       ctx.log(ok ? 'Runner started.' : 'Could not start the runner. Try vsf agents start.');
     }
     ctx.log(useLinear ? 'In Claude Code or Codex, connect Linear too, then use /vs-plan, /vs-plan-review and /vs-publish on a card.' : 'In Claude Code or Codex you can also use /vs-plan, /vs-plan-review and /vs-publish yourself on a card.');
   },
 
   async uninstall(ctx) {
+    setRunnerWanted(ctx.configDir, false);
     runnerService().stop(ctx.home);
     syncLinks([], candidateHomes(ctx.configDir, readAgentsConfig(ctx.configDir).homes), [], ctx.log);
-    ctx.log('Agents unlinked and the runner stopped. Config and the Linear key were kept.');
+    ctx.log(`Agents unlinked and the runner stopped. ${keptLine(ctx.configDir)}`);
   },
 
   async checks(ctx): Promise<Check[]> {

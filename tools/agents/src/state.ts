@@ -141,6 +141,48 @@ export function setPaused(configDir: string, paused: boolean): void {
   else rmSync(pausePath(configDir), { force: true });
 }
 
+// The runner was started and not stopped, so a runner that is not loaded is a
+// fault and not a choice. Written by start and by every check, removed by stop.
+const wantedPath = (configDir: string) => join(agentsDir(configDir), 'runner-wanted');
+export const runnerWanted = (configDir: string) => existsSync(wantedPath(configDir));
+export function setRunnerWanted(configDir: string, wanted: boolean): void {
+  if (wanted === existsSync(wantedPath(configDir))) return;
+  mkdirSync(agentsDir(configDir), { recursive: true });
+  if (wanted) writeFileSync(wantedPath(configDir), new Date().toISOString() + '\n');
+  else rmSync(wantedPath(configDir), { force: true });
+}
+
+// Trackers whose key the runner last saw refused (401 or 403) or missing, by
+// tracker. A call that goes through again removes the entry, and so does
+// storing a new key. A timeout or a 500 is never recorded here.
+export interface TrackerAuthFailure {
+  at: string;
+  detail: string;
+}
+export type TrackerAuth = Record<string, TrackerAuthFailure>;
+
+const trackerAuthPath = (configDir: string) => join(agentsDir(configDir), 'tracker-auth.json');
+
+export function readTrackerAuth(configDir: string): TrackerAuth {
+  try {
+    return JSON.parse(readFileSync(trackerAuthPath(configDir), 'utf8')) as TrackerAuth;
+  } catch {
+    return {};
+  }
+}
+
+// Records a failure for a tracker (detail) or clears it (null).
+export function setTrackerAuth(configDir: string, kind: string, detail: string | null): void {
+  const now = readTrackerAuth(configDir);
+  if (detail === null && !(kind in now)) return;
+  if (detail !== null && now[kind]?.detail === detail) return;
+  const { [kind]: _gone, ...rest } = now;
+  const next: TrackerAuth = detail === null ? rest : { ...rest, [kind]: { at: new Date().toISOString(), detail } };
+  mkdirSync(agentsDir(configDir), { recursive: true });
+  if (Object.keys(next).length) writeFileSync(trackerAuthPath(configDir), JSON.stringify(next, null, 2) + '\n');
+  else rmSync(trackerAuthPath(configDir), { force: true });
+}
+
 // The Claude subscription's 5 hour window as last read, so status and every
 // pass can see it without asking again.
 export interface Window {

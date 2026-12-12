@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, r
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS, agentsDir, isCardTrigger, readAgentsConfig, workspaceOf, workspacesInUse, type AgentsConfig, type Tracker as Kind } from './config.ts';
-import { formatDuration, ownerCancelFile, readDismissed, writeDismissed, type Dismissed, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readWindow, setPaused, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
+import { formatDuration, ownerCancelFile, readDismissed, writeDismissed, type Dismissed, isPaused, lastSeen, listRuns, ours, clearLock, liveCurrent, liveRuns, readCurrent, readTrackerAuth, readWindow, runnerWanted, setPaused, setRunnerWanted, usageText, workspaceLocks, writeRun, type Current, type RunEntry } from './state.ts';
 import { windowHold, windowLine } from './usage.ts';
 import { dismissKey, needsYou, type LoginState, type NeedsYouItem } from './attention.ts';
 import { runnerService } from './service.ts';
@@ -22,6 +22,11 @@ const CARD_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const ISO_LINE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s*(.*)$/;
 
 export { parsePlistArgs } from './launchd.ts';
+
+// False when no workflow has an agent step, so a box of plain scheduled
+// scripts is never told its engine login is missing.
+export const usesEngine = (config: Pick<AgentsConfig, 'workflows'>): boolean =>
+  !Object.keys(config.workflows).length || Object.values(config.workflows).some((w) => w.steps.some((s) => (typeof s === 'string' ? s !== 'vs-publish' : !s.run && s.output !== 'publish')));
 
 // Trackers the workflows' card triggers use.
 export const trackersInUse = (config: Pick<AgentsConfig, 'workflows'>): Kind[] => [
@@ -297,6 +302,7 @@ async function startCmd(ctx: ToolContext): Promise<number> {
     ctx.log('Could not start the runner. Check vsf agents logs.');
     return 1;
   }
+  setRunnerWanted(ctx.configDir, true);
   return 0;
 }
 
@@ -305,6 +311,7 @@ async function startCmd(ctx: ToolContext): Promise<number> {
 // next pass queues them again.
 async function stopCmd(ctx: ToolContext, cancelRuns = true): Promise<number> {
   if (cancelRuns) for (const c of workspaceLocks(ctx.configDir)) if (ours(c.pid)) markOwnerCancel(c);
+  if (cancelRuns) setRunnerWanted(ctx.configDir, false);
   runnerService().stop(ctx.home);
   if (cancelRuns) {
     // Stopping the runner may have stopped its runs; finish or tidy up whatever the locks still name.
@@ -408,7 +415,10 @@ const status = guard(async (args, ctx) => {
   const pauseAt = config.pauseAt ?? DEFAULTS.pauseAt!;
   const maxRuns = config.maxRuns ?? 0;
   const w = readWindow(ctx.configDir);
-  const needs = needsYou({ runs: all, dismissed: readDismissed(ctx.configDir), login: probes.login(config.engine), window: w, pauseAt });
+  const inUse = trackersInUse(config);
+  const auth = readTrackerAuth(ctx.configDir);
+  const trackerProblems = inUse.filter((k) => auth[k]).map((k) => ({ kind: k, detail: auth[k]!.detail }));
+  const needs = needsYou({ runs: all, dismissed: readDismissed(ctx.configDir), login: usesEngine(config) ? probes.login(config.engine) : null, window: w, pauseAt, trackers: trackerProblems, runnerDown: runner === 'stopped' && runnerWanted(ctx.configDir) });
   if (p.values.json) {
     const window = w && { ...w, heldUntil: windowHold(w, pauseAt) };
     ctx.log(JSON.stringify({ engine: config.engine, runner, lastTick, current, running, needsYou: needs, parked, failed, interrupted, jobs, workflows, projects, window, maxRuns }, null, 2));
@@ -839,6 +849,8 @@ const tickCmd: ToolCommand = async (args, ctx) => {
   try {
     const { values } = parseArgs({ args, options: { card: { type: 'string' }, workflow: { type: 'string' }, schedule: { type: 'string' } }, strict: true });
     const config = readAgentsConfig(ctx.configDir);
+    // A check that runs proves the runner was started, even by an older version.
+    if (!values.card && !values.workflow) setRunnerWanted(ctx.configDir, true);
     const rc = {
       configDir: ctx.configDir, config, trackers: trackersFor(ctx.configDir), log: stamped, selfCommand: ctx.selfCommand,
       notify: (e: RunEvent) => notifyRun(ctx.configDir, e, stamped),
@@ -915,6 +927,7 @@ export async function controlChecks(ctx: ToolContext): Promise<Check[]> {
     );
   }
   checks.push(...service.checks());
-  checks.push(engineLogin(readAgentsConfig(ctx.configDir).engine));
+  const config = readAgentsConfig(ctx.configDir);
+  if (usesEngine(config)) checks.push(engineLogin(config.engine));
   return checks;
 }

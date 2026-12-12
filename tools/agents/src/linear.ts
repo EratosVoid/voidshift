@@ -61,7 +61,7 @@ export function createLinear(apiKey: string) {
       // reported below
     }
     const error = json?.errors?.[0]?.message;
-    if (!res.ok || error || !json) throw new Error(`linear ${operation} ${res.status}: ${error ?? text.slice(0, 200)}`);
+    if (!res.ok || error || !json) throw Object.assign(new Error(`linear ${operation} ${res.status}: ${error ?? text.slice(0, 200)}`), { status: res.status });
     return json.data;
   }
 

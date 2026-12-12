@@ -10,7 +10,7 @@ export const LOGIN_WARN_MS = 7 * DAY;
 // One thing that needs a decision from the owner and is still true now.
 export interface NeedsYouItem {
   kind: 'card' | 'job' | 'box';
-  // The card id, the workflow name, or a box problem: login or window.
+  // The card id, the workflow name, or a box problem: login, window, runner or tracker:NAME.
   id: string;
   title?: string;
   // Plain words.
@@ -23,6 +23,8 @@ export interface NeedsYouItem {
   workflow?: string;
   // The run folder name of the run that failed; dismissing remembers it.
   stamp?: string;
+  // Cards and jobs: the latest run is parked (stuck) or failed.
+  state?: 'stuck' | 'failed';
 }
 
 // The engine login as the runner last saw it.
@@ -33,6 +35,12 @@ export interface LoginState {
   fix?: string;
   // When the login ends, when the engine says so (claude auth status does).
   expiresAt?: string;
+}
+
+// A tracker whose key the runner saw refused or missing, and has not seen work since.
+export interface TrackerProblem {
+  kind: 'linear' | 'voidtrack';
+  detail: string;
 }
 
 export const dismissKey = (kind: 'card' | 'job', id: string) => `${kind}:${id}`;
@@ -70,6 +78,7 @@ export function plainReason(raw?: string): string {
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s);
 
 const stampOf = (e: RunEntry) => e.stamp;
+const stateOf = (e: RunEntry): 'stuck' | 'failed' => (e.record!.outcome === 'parked' ? 'stuck' : 'failed');
 const atOf = (e: RunEntry) => e.record!.endedAt ?? e.record!.startedAt;
 
 export interface NeedsYouInput {
@@ -80,6 +89,10 @@ export interface NeedsYouInput {
   login?: LoginState | null;
   window?: Window | null;
   pauseAt?: number;
+  // Trackers that refuse the key (401 or 403) or have none. Timeouts are not here.
+  trackers?: TrackerProblem[];
+  // The runner was started and is not loaded now.
+  runnerDown?: boolean;
   now?: Date;
 }
 
@@ -89,7 +102,9 @@ export interface NeedsYouInput {
 //    it was not dismissed (a newer failure shows again). One item per card.
 //    A run cut off by a restart is queued again by the runner, so it is not here.
 //  - A job: a scheduled workflow whose latest run failed, same rules.
-//  - The box: a login that is failing or ends within a week, or a held window.
+//  - The box: a login that is failing or ends within a week, a held window, a
+//    tracker key that is refused or missing, or a runner that was started and is
+//    no longer loaded.
 // Running and done work, the schedule, healthy checks and tracker blips never
 // appear. Newest first, the box ahead of everything, cards with a pull request
 // ahead of the rest.
@@ -107,13 +122,13 @@ export function needsYou(o: NeedsYouInput): NeedsYouItem[] {
       if (seenJobs.has(r.workflow)) continue;
       seenJobs.add(r.workflow);
       if (!bad(e) || dismissed[dismissKey('job', r.workflow)] >= stampOf(e)) continue;
-      cards.push({ kind: 'job', id: r.workflow, title: r.title, reason: plainReason(r.reason), rawReason: r.reason, at: atOf(e), workflow: r.workflow, stamp: e.stamp });
+      cards.push({ kind: 'job', state: stateOf(e), id: r.workflow, title: r.title, reason: plainReason(r.reason), rawReason: r.reason, at: atOf(e), workflow: r.workflow, stamp: e.stamp });
       continue;
     }
     if (seenCards.has(e.card)) continue;
     seenCards.add(e.card);
     if (!bad(e) || dismissed[dismissKey('card', e.card)] >= stampOf(e)) continue;
-    cards.push({ kind: 'card', id: e.card, title: r.title, reason: plainReason(r.reason), rawReason: r.reason, ...(r.prUrl ? { prUrl: r.prUrl } : {}), at: atOf(e), workflow: r.workflow, stamp: e.stamp });
+    cards.push({ kind: 'card', state: stateOf(e), id: e.card, title: r.title, reason: plainReason(r.reason), rawReason: r.reason, ...(r.prUrl ? { prUrl: r.prUrl } : {}), at: atOf(e), workflow: r.workflow, stamp: e.stamp });
   }
   const time = (i: NeedsYouItem) => Date.parse(i.at ?? '') || 0;
   cards.sort((a, b) => Number(!!b.prUrl) - Number(!!a.prUrl) || time(b) - time(a));
@@ -133,6 +148,12 @@ function boxItems(o: NeedsYouInput, now: Date): NeedsYouItem[] {
       out.push({ kind: 'box', id: 'login', reason: `The engine login ${when}. Log in again${login.fix ? `: ${login.fix}` : ''} before runs start failing.`, rawReason: `loginExpiresAt ${login.expiresAt}`, at: login.expiresAt });
     }
   }
+  for (const t of o.trackers ?? []) {
+    const name = t.kind === 'voidtrack' ? 'VoidTrack' : 'Linear';
+    const fix = `vsf agents key${t.kind === 'voidtrack' ? ' --voidtrack' : ''}`;
+    out.push({ kind: 'box', id: `tracker:${t.kind}`, reason: `${name} is not accepting the API key, so cards cannot be read and no run can start. Set a working key: ${fix}.`, rawReason: t.detail });
+  }
+  if (o.runnerDown) out.push({ kind: 'box', id: 'runner', reason: 'The runner was started but is not running now, so nothing starts on its own. Start it again: vsf agents start.' });
   const w = o.window ?? null;
   const until = windowHold(w, o.pauseAt ?? 0, now);
   if (w && until) out.push({ kind: 'box', id: 'window', reason: `The 5 hour usage window is at ${Math.round(w.utilization!)}%, so no new run starts until ${clock(until)}.`, at: until });

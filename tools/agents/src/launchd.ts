@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 
 export const LABEL = 'org.devvoid.voidshift.agents';
 
@@ -47,11 +47,14 @@ ${vars}
 `;
 }
 
+// A PATH with each folder once, in its first position, and no empty entries.
+export const dedupePath = (path: string, sep = ':'): string => [...new Set(path.split(sep).filter(Boolean))].join(sep);
+
 export function runnerEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const k of ['PATH', 'HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'VOIDSHIFT_HOME']) {
     const v = process.env[k];
-    if (v) env[k] = v;
+    if (v) env[k] = k === 'PATH' ? dedupePath(v, delimiter) : v;
   }
   return env;
 }

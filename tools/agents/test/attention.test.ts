@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isAuthFailure, watchTracker, type Tracker } from '../src/tracker.ts';
+import { dedupePath } from '../src/launchd.ts';
 import { LOGIN_WARN_MS, needsYou, plainReason, type NeedsYouItem } from '../src/attention.ts';
-import { controlCommands, controlUsage, needsYouLines, probes } from '../src/control.ts';
+import { controlCommands, controlUsage, needsYouLines, probes, usesEngine } from '../src/control.ts';
+import { keptLine } from '../src/index.ts';
+import { storeSecret } from '../src/secrets.ts';
 import { agentsDir, readAgentsConfig, writeAgentsConfig, type Workflow } from '../src/config.ts';
-import { readDismissed, type RunEntry, type RunRecord } from '../src/state.ts';
+import { readDismissed, readTrackerAuth, setRunnerWanted, setTrackerAuth, type RunEntry, type RunRecord } from '../src/state.ts';
 import type { ToolContext } from '../src/types.ts';
 
 const NOW = new Date('2026-12-11T12:00:00.000Z');
@@ -101,6 +105,34 @@ test('the box: a failing login, a login ending within a week, a held window', ()
   assert.deepEqual(needsYou({ ...base, window: { checkedAt: NOW.toISOString(), error: 'down' }, pauseAt: 90 }), []);
 });
 
+test('the box: a tracker key that fails and a runner that should be running', () => {
+  const base = { runs: [], now: NOW };
+  assert.deepEqual(needsYou({ ...base, trackers: [], runnerDown: false }), []);
+  const items = needsYou({ ...base, trackers: [{ kind: 'linear', detail: 'Linear refused the API key (401)' }, { kind: 'voidtrack', detail: 'no VoidTrack API key' }], runnerDown: true });
+  assert.deepEqual(ids(items), ['box:tracker:linear', 'box:tracker:voidtrack', 'box:runner']);
+  assert.match(items[0]!.reason, /Linear is not accepting the API key/);
+  assert.match(items[0]!.reason, /vsf agents key\./);
+  assert.match(items[1]!.reason, /vsf agents key --voidtrack\./);
+  assert.equal(items[0]!.rawReason, 'Linear refused the API key (401)');
+  assert.match(items[2]!.reason, /vsf agents start/);
+});
+
+test('an item says if it is stuck or failed', () => {
+  const items = needsYou({ runs: [run('ENG-1', 'parked', 1), run('ENG-2', 'failed', 1), run('J-1', 'failed', 1, { source: 'cron', workflow: 'nightly', trigger: '0 5 * * *' })], now: NOW });
+  const state = (id: string) => items.find((i) => i.id === id)!.state;
+  assert.equal(state('ENG-1'), 'stuck');
+  assert.equal(state('ENG-2'), 'failed');
+  assert.equal(state('nightly'), 'failed');
+});
+
+test('only a refused key (401 or 403) counts as a tracker fault, not a timeout or a 500', () => {
+  assert.equal(isAuthFailure(Object.assign(new Error('x'), { status: 401 })), true);
+  assert.equal(isAuthFailure(Object.assign(new Error('x'), { status: 403 })), true);
+  assert.equal(isAuthFailure(Object.assign(new Error('x'), { status: 500 })), false);
+  assert.equal(isAuthFailure(new Error('could not reach Linear (ETIMEDOUT)')), false);
+  assert.equal(isAuthFailure(null), false);
+});
+
 test('plainReason turns recorded reasons into plain words', () => {
   const cases: [string, RegExp][] = [
     ['The dev agent stopped: the dev agent ended without a RESULT line', /stopped without saying if it finished/],
@@ -168,7 +200,7 @@ test('status --json has needsYou with the item shape, and status keeps its other
   assert.equal(await controlCommands.status!(['--json'], ctx), 0);
   const out = JSON.parse(logs.join('\n'));
   assert.equal(out.needsYou.length, 1);
-  assert.deepEqual(Object.keys(out.needsYou[0]).sort(), ['at', 'id', 'kind', 'prUrl', 'rawReason', 'reason', 'stamp', 'title', 'workflow']);
+  assert.deepEqual(Object.keys(out.needsYou[0]).sort(), ['at', 'id', 'kind', 'prUrl', 'rawReason', 'reason', 'stamp', 'state', 'title', 'workflow']);
   assert.equal(out.needsYou[0].kind, 'card');
   assert.equal(out.needsYou[0].reason, 'Tests still failed after 3 tries. The work is in a pull request.');
   for (const k of ['engine', 'runner', 'current', 'running', 'parked', 'failed', 'interrupted', 'jobs', 'workflows', 'projects', 'window', 'maxRuns']) assert.ok(k in out || out[k] === undefined, k);
@@ -205,6 +237,38 @@ test('status shows a failing engine login as a box item', async () => {
   }
   assert.equal(logs[0], '1 thing needs you.');
   assert.match(logs[1]!, /engine login is not working/);
+});
+
+test('status shows a refused tracker key, and a good call or a new key takes it away', async () => {
+  const { configDir, logs, ctx } = rig();
+  const config = readAgentsConfig(configDir);
+  writeAgentsConfig(configDir, { ...config, workflows: { ...config.workflows, build: { triggers: [{ source: 'linear', team: 'ENG', label: 'go' }], steps: ['vs-dev'], maxRounds: 1, project: 'p' } } });
+  setTrackerAuth(configDir, 'voidtrack', 'VoidTrack refused the API key (403)');
+  await controlCommands.status!([], ctx);
+  assert.equal(logs[0], 'Nothing needs you.', 'a tracker no workflow uses is not an item');
+  logs.length = 0;
+  setTrackerAuth(configDir, 'linear', 'Linear refused the API key (401)');
+  await controlCommands.status!([], ctx);
+  assert.equal(logs[0], '1 thing needs you.');
+  assert.match(logs[1]!, /Linear is not accepting the API key/);
+  logs.length = 0;
+  setTrackerAuth(configDir, 'voidtrack', null);
+  setTrackerAuth(configDir, 'linear', null);
+  assert.deepEqual(readTrackerAuth(configDir), {});
+  await controlCommands.status!([], ctx);
+  assert.equal(logs[0], 'Nothing needs you.');
+});
+
+test('status shows a runner that was started and is not running, but not one that was stopped', async () => {
+  const { configDir, logs, ctx } = rig();
+  setRunnerWanted(configDir, true);
+  await controlCommands.status!([], ctx);
+  assert.equal(logs[0], '1 thing needs you.');
+  assert.match(logs[1]!, /runner was started but is not running/);
+  logs.length = 0;
+  setRunnerWanted(configDir, false);
+  await controlCommands.status!([], ctx);
+  assert.equal(logs[0], 'Nothing needs you.');
 });
 
 test('dismiss hides a card and a job, and a newer failure brings them back', async () => {
@@ -264,4 +328,44 @@ test('dismiss refuses bad input with the usage line', async () => {
   assert.equal(await controlCommands.dismiss!(['--help'], ctx), 0);
   assert.match(logs[0]!, /^vsf agents dismiss /);
   assert.ok(controlUsage.dismiss);
+});
+
+test('a watched tracker records a refused key and forgets it after a call that goes through', async () => {
+  const { configDir } = rig();
+  let fail: unknown = Object.assign(new Error('linear viewer 401: bad key'), { status: 401 });
+  const fake = { viewer: async () => { if (fail) throw fail; return { id: '1', name: 'me' }; } } as unknown as Tracker;
+  const t = watchTracker(configDir, 'linear', fake);
+  await assert.rejects(t.viewer(), /401/);
+  assert.match(readTrackerAuth(configDir).linear!.detail, /Linear refused the API key \(401\)/);
+  fail = new Error('could not reach Linear (ETIMEDOUT)');
+  await assert.rejects(t.viewer(), /ETIMEDOUT/);
+  assert.ok(readTrackerAuth(configDir).linear, 'a timeout neither adds nor clears the fault');
+  fail = null;
+  assert.equal((await t.viewer()).name, 'me');
+  assert.deepEqual(readTrackerAuth(configDir), {});
+  const other = watchTracker(configDir, 'voidtrack', { viewer: async () => { throw Object.assign(new Error('boom'), { status: 503 }); } } as unknown as Tracker);
+  await assert.rejects(other.viewer(), /boom/);
+  assert.deepEqual(readTrackerAuth(configDir), {}, 'a 503 is a blip, not an item');
+});
+
+test('the runner PATH lists each folder once', () => {
+  assert.equal(dedupePath('/usr/bin:/opt/x:/usr/bin::/opt/x:/bin'), '/usr/bin:/opt/x:/bin');
+  assert.equal(dedupePath('/a'), '/a');
+});
+
+test('remove says what was kept: the keys that exist, and no Linear key for a VoidTrack user', () => {
+  const { configDir } = rig();
+  assert.equal(keptLine(configDir, 'linux'), 'Config, workflows and run history were kept.');
+  storeSecret(configDir, 'voidtrack', 'vt_abc', 'linux');
+  assert.equal(keptLine(configDir, 'linux'), 'Config, workflows and run history were kept, and the VoidTrack key.');
+  storeSecret(configDir, 'linear', 'lin_api_abc', 'linux');
+  assert.equal(keptLine(configDir, 'linux'), 'Config, workflows and run history were kept, and the Linear key and the VoidTrack key.');
+});
+
+test('a box of plain scheduled scripts has no engine login to worry about', () => {
+  const script: Workflow = { triggers: [{ source: 'cron', schedule: '0 6 * * *', task: 'backup' }], steps: [{ id: 'backup', run: 'sh backup.sh', output: 'none' }], maxRounds: 1, project: 'p' };
+  const agent: Workflow = { ...script, steps: ['vs-dev'] };
+  assert.equal(usesEngine({ workflows: { script } }), false);
+  assert.equal(usesEngine({ workflows: { script, agent } }), true);
+  assert.equal(usesEngine({ workflows: {} }), true);
 });

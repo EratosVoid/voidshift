@@ -286,7 +286,7 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
   // Set once a worktree exists, so a scheduled run can remove it at the end.
   let worktreeMade = '';
   try {
-    if (!existsSync(join(project.path, '.git'))) throw new Park(`The project folder ${project.path} is not a git repository on this Mac.`);
+    if (!existsSync(join(project.path, '.git'))) throw new Park(`The project folder ${project.path} is not a git repository on this machine.`);
     const steps = workflow.steps.map((s) => resolveStep(s, config, config.folders?.[workflowName]));
     const from = opts.from ? steps.findIndex((d) => d.id === opts.from) : 0;
     if (from < 0) throw new Park(`Workflow ${workflowName} has no ${stepIdLabel(opts.from!)} step.`);

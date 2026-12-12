@@ -1,7 +1,7 @@
 {
   "name": "@voidlabs.gg/voidshift-agents",
   "version": "0.11.0",
-  "description": "Agents for Claude Code and Codex that plan, build and QA Linear cards, chained and run in the background.",
+  "description": "Background workflows for your own box: plain scheduled scripts or AI agents for Claude Code and Codex, run from a cron schedule or a labelled Linear or VoidTrack card.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -13,9 +13,16 @@
     "url": "https://github.com/EratosVoid/voidshift/issues"
   },
   "keywords": [
+    "self-hosted",
+    "automation",
+    "cron",
+    "scheduler",
+    "workflows",
+    "background-jobs",
+    "vps",
     "claude-code",
     "codex",
-    "agents",
+    "ai-agents",
     "linear",
     "cli",
     "macos",
