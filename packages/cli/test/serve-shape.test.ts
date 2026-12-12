@@ -45,6 +45,24 @@ test('needsYou from the agents tool wins when present', () => {
   assert.equal(items[1]!.reason, 'The post step failed.');
 });
 
+test('box items and the stuck or failed state from the agents tool reach Home', () => {
+  const d = fixtureData();
+  (d.agents as { needsYou?: unknown }).needsYou = [
+    { kind: 'box', id: 'tracker:linear', reason: 'Linear is not accepting the API key.' },
+    { kind: 'box', id: 'runner', reason: 'The runner was started but is not running now.' },
+    { kind: 'card', id: 'ENG-9', state: 'stuck', reason: 'x' },
+    { kind: 'card', id: 'ENG-10', state: 'failed', reason: 'y' },
+  ];
+  const items = needsOf(d.agents, d.runs, null);
+  assert.deepEqual(items.map((i) => i.id), ['tracker:linear', 'runner', 'ENG-9', 'ENG-10']);
+  assert.deepEqual(items.map((i) => i.state), [undefined, undefined, 'stuck', 'failed']);
+});
+
+test('the state carries the box time zone, which cron fires in', async () => {
+  const state = shapeState(await new FakeBackend().snapshot());
+  assert.equal(state.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+});
+
 test('a verdict step loops back to the step that makes the work', () => {
   const f = flowOf({ steps: ['vs-plan', 'vs-plan-review', 'vs-dev', 'vs-qa'], maxRounds: 3 }, catalog);
   assert.deepEqual(f.loops, [{ from: 1, to: 0 }, { from: 3, to: 2 }]);

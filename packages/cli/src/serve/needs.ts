@@ -14,6 +14,8 @@ export interface NeedsItem {
   at?: string;
   workflow?: string;
   stamp?: string;
+  // Cards and jobs: parked is stuck, failed is failed.
+  state?: 'stuck' | 'failed';
   // Box items that hold work back until a time.
   until?: string;
 }
@@ -51,14 +53,14 @@ export function deriveNeeds(agents: AgentsStatus | null, runs: RunItem[], checks
         // A later run that went through means it no longer needs anyone.
         if (rec && (rec.outcome === 'done' || rec.outcome === 'verified')) continue;
         if (cards.some((c) => c.id === x.card)) continue;
-        cards.push({ kind: 'card', id: x.card, title: rec?.title, reason: plainReason(x.reason), rawReason: x.reason, prUrl: rec?.prUrl, at: rec?.endedAt ?? rec?.startedAt, workflow: rec?.workflow, stamp: r?.stamp });
+        cards.push({ kind: 'card', state: kind === 'parked' ? 'stuck' : 'failed', id: x.card, title: rec?.title, reason: plainReason(x.reason), rawReason: x.reason, prUrl: rec?.prUrl, at: rec?.endedAt ?? rec?.startedAt, workflow: rec?.workflow, stamp: r?.stamp });
       }
     }
   }
   cards.sort((a, b) => rank(b) - rank(a) || time(b) - time(a));
   const jobs: NeedsItem[] = (agents?.jobs ?? [])
     .filter((j) => j.last?.outcome === 'failed')
-    .map((j) => ({ kind: 'job' as const, id: j.workflow, title: j.task, reason: plainReason(j.last!.reason ?? j.last!.summary), rawReason: j.last!.reason, at: j.last!.at, workflow: j.workflow }));
+    .map((j) => ({ kind: 'job' as const, state: 'failed' as const, id: j.workflow, title: j.task, reason: plainReason(j.last!.reason ?? j.last!.summary), rawReason: j.last!.reason, at: j.last!.at, workflow: j.workflow }));
   const box: NeedsItem[] = [];
   if (agents?.window?.heldUntil) box.push({ kind: 'box', id: 'usage', title: 'Claude usage is full', reason: 'New runs are on hold until your Claude usage window resets.', until: agents.window.heldUntil });
   for (const c of checks ?? []) if (c.status === 'fail') box.push({ kind: 'box', id: `check:${c.name}`, title: c.name, reason: c.detail, rawReason: c.fix });

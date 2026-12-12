@@ -57,6 +57,8 @@ export interface ServeState {
   rev: string;
   version: string;
   host: string;
+  // The box's time zone (IANA name): cron fires in it.
+  timeZone: string;
   loaded: boolean;
   tools: string[];
   registry: RegistryRow[];
@@ -120,6 +122,7 @@ export function shapeState(s: Snapshot, now: Date = new Date()): ServeState {
   const body = {
     version: d.version,
     host: s.host,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     loaded: d.loaded,
     tools: d.tools,
     registry: s.registry,

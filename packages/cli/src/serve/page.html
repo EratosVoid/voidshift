@@ -268,20 +268,20 @@ pre.log{background:var(--faint);border:1px solid var(--line);color:hsl(20 8% 22%
 /* schedule */
 .tline{position:relative;padding:8px 20px 12px}
 .te{display:flex;gap:14px;align-items:flex-start;padding:10px 0;position:relative}
-.te .tm{width:48px;color:var(--muted);flex:none;font-variant-numeric:tabular-nums;padding-top:1px}
+.te .tm{min-width:48px;white-space:nowrap;color:var(--muted);flex:none;font-variant-numeric:tabular-nums;padding-top:1px}
 .te .dot{width:11px;height:11px;border-radius:50%;border:2px solid var(--line-strong);background:#fff;flex:none;margin-top:5px;position:relative;z-index:1}
 .te .dot.ok{background:hsl(152 50% 42%);border-color:hsl(152 50% 42%)}.te .dot.fail{background:hsl(0 70% 52%);border-color:hsl(0 70% 52%)}
 .te::before{content:'';position:absolute;left:67px;top:0;bottom:0;width:1px;background:var(--line)}
 .te .g{flex:1;min-width:0}
 .te .g a{font-weight:700;text-decoration:none}.te .g a:hover{color:var(--accent)}
 .nowrow{display:flex;align-items:center;gap:14px;padding:6px 0;color:var(--accent);font-weight:700;position:relative;z-index:1}
-.nowrow .tm{width:48px}.nowrow .ln{flex:1;height:2px;background:var(--accent);opacity:.5;border-radius:2px}
+.nowrow .tm{min-width:48px}.nowrow .ln{flex:1;height:2px;background:var(--accent);opacity:.5;border-radius:2px}
 .daylbl{font-size:var(--t-meta);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 2px 62px}
 .wk{padding:12px 20px;border-bottom:1px solid var(--line)}.wk:last-child{border-bottom:0}
 .wk .d{display:flex;justify-content:space-between;font-weight:700;margin-bottom:6px}
 .wk .d span{font-weight:400;color:var(--muted)}
 .wk .j{display:flex;gap:10px;color:var(--muted);font-size:13px;padding:1px 0}
-.wk .j b{font-weight:400;color:var(--ink);font-variant-numeric:tabular-nums;width:40px}
+.wk .j b{font-weight:400;color:var(--ink);font-variant-numeric:tabular-nums;min-width:40px;white-space:nowrap}
 
 /* settings */
 .set{max-width:780px}
@@ -624,7 +624,7 @@ const noAgents=()=>`<section class="card"><div class="empty"><b>Agents is not ad
 /* -------- Home -------- */
 function needRow(it){
   const run=it.stamp&&it.kind=='card'?`<a href="#/work/${enc(it.id)}/${enc(it.stamp)}">${esc(it.id)}</a>`:it.kind=='job'?`<a href="#/automations/${enc(it.workflow||it.id)}">${esc(it.id)}</a>`:`<b>${esc(it.title&&it.kind=='box'?it.title:it.id)}</b>`;
-  const tag=it.kind=='box'?(it.until?pill('fail','On hold'):pill('fail','Needs a fix')):pill(it.kind=='job'?'fail':tone('parked')||'warn',it.kind=='job'?'Failed':'Stuck or failed');
+  const tag=it.kind=='box'?(it.until?pill('fail','On hold'):pill('fail','Needs a fix')):(it.state=='stuck'?pill(tone('parked')||'warn','Stuck'):pill('fail','Failed'));
   const title=it.kind=='box'?'':it.title?`<span class="ti">${esc(it.title)}</span>`:'';
   const when=it.until?` Until ${esc(dayName(it.until)+' '+clock(it.until))}.`:it.at?' '+esc(cap(rel(it.at)))+'.':'';
   let acts='';
@@ -634,6 +634,7 @@ function needRow(it){
   if(it.kind!='box'&&ST.caps.dismiss)acts+=`<button class="btn sm text" data-act="dismiss" data-id="${esc(it.id)}"${cmdAttr('vsf agents dismiss '+it.id)}${busy('dismiss'+it.id)}>Dismiss</button>`;
   return `<div class="nrow"><div class="mn"><div class="l1">${run}${title}${tag}</div><div class="l2">${esc(it.reason)}${when}</div></div><div class="acts">${acts}</div></div>`;
 }
+const cardsMeta=cs=>{const st=cs.filter(c=>c.state=='stuck').length,fl=cs.length-st;return [st?st+' stuck':'',fl||!st?fl+' failed':''].filter(Boolean).join(', ')};
 function home(){
   if(!ST)return '';
   const items=ST.needsYou,a=ST.agents;
@@ -641,12 +642,12 @@ function home(){
   const word=!hasAgents()?'Agents is not added.':n==0?(oldies.length?'Nothing new needs you.':'All clear.'):n==1?'One thing needs you.':n+' things need you.';
   const live=a?(a.running&&a.running.length?a.running:a.current&&a.current.card?[a.current]:[]):[];
   const nx=ST.schedule.find(e=>Date.parse(e.at)>Date.now());
-  const sub=[ST.host,live.length?live.map(x=>x.card).join(', ')+' running':'nothing running',nx?`next: ${nx.workflow} ${dayName(nx.at)=='Today'?'':dayName(nx.at)+' '}${clock(nx.at)}`:'',a?'runner '+a.runner:''].filter(Boolean).join(' · ');
+  const sub=[ST.host,live.length?live.map(x=>x.card).join(', ')+' running':'nothing running',nx?`next: ${nx.workflow} ${dayName(nx.at)=='Today'?'':dayName(nx.at)+' '}${hm(nx.at)}`:'',a?'runner '+a.runner:''].filter(Boolean).join(' · ');
   const grp=(t,rows,extra)=>rows?`<section class="card"><div class="ch"><h2>${t}</h2>${extra||''}</div>${rows}</section>`:'';
   const vis=S.showOld?items:fresh;
   const box=vis.filter(x=>x.kind=='box'),cards=vis.filter(x=>x.kind=='card'),jobs=vis.filter(x=>x.kind=='job');
   const foot=oldies.length?`<div class="foot"><span>${oldies.length} more from over a week ago, still open.</span><span class="facts"><button class="btn sm text" data-act="toggleold">${S.showOld?'Hide':'Show'}</button>${ST.caps.dismiss?`<button class="btn sm text" data-act="dismissold" data-n="${oldies.length}"${cmdAttr('vsf agents dismiss --older 7d')}${busy('dismissold')}>Dismiss those</button>`:''}</span></div>`:'';
-  const workCard=cards.length||oldies.length?`<section class="card"><div class="ch"><h2>Work</h2><span class="meta">${plural(cards.length,'card')} stuck or failed</span></div>${cards.map(needRow).join('')}${foot}</section>`:'';
+  const workCard=cards.length||oldies.length?`<section class="card"><div class="ch"><h2>Work</h2><span class="meta">${cardsMeta(cards)}</span></div>${cards.map(needRow).join('')}${foot}</section>`:'';
   let body;
   if(!hasAgents())body=noAgents();
   else if(items.length)body=grp('Box',box.map(needRow).join(''))+workCard+grp('Automations',jobs.map(needRow).join(''));
@@ -815,7 +816,9 @@ function wfDetail(name){
   return `${dhead('#/automations',esc(name),'',esc(w.triggers[0]||''))}${notices()}<div class="cols"><div class="stack">${flow}${stepsCard}</div><div class="stack">${trig}${info}${recent}</div></div>`;
 }
 /* -------- Schedule -------- */
-const hm=t=>clock(t);
+const tzDiff=()=>!!(ST&&ST.timeZone&&ST.timeZone!=Intl.DateTimeFormat().resolvedOptions().timeZone);
+const boxClock=t=>{const p=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:ST.timeZone,timeZoneName:'short'}).formatToParts(new Date(t));const g=k=>(p.find(x=>x.type==k)||{}).value||'';return g('hour')+':'+g('minute')+' '+g('timeZoneName')};
+const hm=t=>tzDiff()?boxClock(t):clock(t);
 const dayLabel=t=>new Date(t).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'});
 function schedule(){
   if(!ST)return '';
@@ -838,7 +841,7 @@ function schedule(){
   const week=[];for(let i=0;i<7;i++)week.push({i,list:ev.filter(e=>inDay(e,i))});
   const failedToday=jobs.reduce((n,j)=>n+(j.today?j.today.failed:0),0);
   const todayN=ev.filter(e=>inDay(e,0)).length,weekN=week.reduce((n,d)=>n+d.list.length,0);
-  return `${head('Schedule','What runs today and over the next 7 days. Times are in your device time zone.',startBtn())}${notices()}
+  return `${head('Schedule','What runs today and over the next 7 days. '+(tzDiff()?'Times are in the box time zone ('+ST.timeZone+'), not your device\'s, because schedules fire in it.':'Times are in your device time zone, the same as the box.'),startBtn())}${notices()}
   ${hasAgents()?'':noAgents()}
   ${stats([['Today',todayN,'cal','mute'],['Failed today',failedToday,'alert',failedToday?'fail':'ok'],['Next 7 days',weekN,'clock','mute'],['Scheduled automations',jobs.length,'flow','mute']])}
   <div class="cols"><section class="card"><div class="ch"><h2>Timeline</h2><span class="meta">Today and tomorrow</span></div>${tl.length?`<div class="tline">${html}</div>`:'<p class="empty">Nothing is scheduled.</p>'}</section>
@@ -866,13 +869,14 @@ function health(){
 const TOOLIC={agents:'flow',memory:'memory',awake:'eye'};
 function tools(){
   if(!ST)return '';
-  const rows=ST.registry,ins=rows.filter(t=>t.added),rest=rows.filter(t=>!t.added);
+  const rows=ST.registry,ins=rows.filter(t=>t.added),rest=rows.filter(t=>!t.added&&!t.why),nope=rows.filter(t=>!t.added&&t.why);
   const card=t=>`<div class="card tool"><div class="th"><span class="tile">${ic(TOOLIC[t.name]||'tools')}</span><a href="#/tools/${enc(t.name)}">${esc(t.name)}</a>${t.added?pill('ok','Added'):t.why?pill('plain',cap(t.why)):''}</div><p>${esc(t.summary)}</p><div class="tf">${t.added?`<a class="btn sm" href="#/tools/${enc(t.name)}">Open</a>`:t.why?'':`<button class="btn sm" data-act="add" data-name="${esc(t.name)}"${cmdAttr('vsf add '+t.name)}${busy('add'+t.name)}>Add</button>`}</div></div>`;
   return `${head('Tools','The tools vsf can add. Add or remove one here, or with vsf add and vsf remove.')}${notices()}
   <div class="sec" style="margin-top:0"><h2>Added</h2><span class="meta">${ins.length}</span></div>
   ${ins.length?`<div class="grid3">${ins.map(card).join('')}</div>`:'<div class="card"><p class="empty">Nothing yet. Add one below.</p></div>'}
   <div class="sec"><h2>Available</h2><span class="meta">${rest.length}</span></div>
-  ${rest.length?`<div class="grid3">${rest.map(card).join('')}</div>`:'<div class="card"><p class="empty">Every tool is added.</p></div>'}`;
+  ${rest.length?`<div class="grid3">${rest.map(card).join('')}</div>`:'<div class="card"><p class="empty">Every tool that runs here is added.</p></div>'}
+  ${nope.length?`<p class="meta" style="margin:14px 2px 0">Not on this machine: ${nope.map(t=>`<a href="#/tools/${enc(t.name)}">${esc(t.name)}</a> (${esc(t.why)})`).join(', ')}.</p>`:''}`;
 }
 const kv=(k,v)=>`<dt>${esc(k)}</dt><dd>${v}</dd>`;
 function toolStatus(name){
