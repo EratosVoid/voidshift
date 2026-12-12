@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { killGroup, track } from './engine.ts';
 
 export interface Out {
@@ -26,22 +27,112 @@ export function defaultBranch(repo: string): string {
   throw new Error(`cannot tell the default branch of ${repo}`);
 }
 
-// A worktree per card on the card's branch, so the developer's checkout is
-// never touched.
-export function ensureWorktree(repo: string, path: string, branch: string, base: string): void {
-  must(sh('git', ['fetch', 'origin'], repo), 'git fetch');
-  if (existsSync(path)) {
-    sh('git', ['pull', '--ff-only', 'origin', branch], path);
-    return;
+// Git's own lock errors: another git process in the same repo holds a ref,
+// the index or the shallow file. They pass once that process finishes.
+export const isLockError = (text: string): boolean => /cannot lock ref|index\.lock|shallow\.lock/.test(text);
+
+// Waits without spinning the CPU; the git helpers here are synchronous.
+const nap = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Runs a git command, trying up to 3 times with a short backoff when git says
+// a lock was taken. Any other failure is returned at once.
+export function shRetry(cmd: string, args: string[], cwd: string, backoffMs = 500, timeoutMs = 120_000): Out {
+  let out = sh(cmd, args, cwd, timeoutMs);
+  for (let attempt = 1; attempt < 3 && !out.ok && isLockError(`${out.stderr}\n${out.stdout}`); attempt++) {
+    nap(backoffMs * attempt);
+    out = sh(cmd, args, cwd, timeoutMs);
   }
-  const remote = sh('git', ['rev-parse', '--verify', `origin/${branch}`], repo).ok;
-  const local = sh('git', ['rev-parse', '--verify', branch], repo).ok;
-  const args = remote
-    ? ['worktree', 'add', '-B', branch, path, `origin/${branch}`]
-    : local
-      ? ['worktree', 'add', path, branch]
-      : ['worktree', 'add', '-b', branch, path, `origin/${base}`];
-  must(sh('git', args, repo), 'git worktree add');
+  return out;
+}
+
+export interface RepoLockOptions {
+  // How long to wait for another process to let go.
+  timeoutMs?: number;
+  pollMs?: number;
+  // A lock older than this is taken to be left behind even if its pid lives.
+  staleMs?: number;
+}
+
+const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: it exists but belongs to someone else.
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+// The lock file of a repo: inside its git dir, so every folder and worktree
+// that points at the same repo shares it.
+export function repoLockPath(repo: string): string {
+  const dir = sh('git', ['rev-parse', '--git-common-dir'], repo);
+  const gitDir = dir.ok && dir.stdout ? (isAbsolute(dir.stdout) ? dir.stdout : join(repo, dir.stdout)) : join(repo, '.git');
+  return join(gitDir, 'voidshift-repo.lock');
+}
+
+// Holds the repo's lock while `fn` runs. Workflows whose projects share one
+// repo folder would otherwise fetch and add worktrees at the same moment and
+// trip over each other's refs. A lock whose pid is gone, or that is very old,
+// is taken over; waiting longer than the timeout is an error.
+export function withRepoLock<T>(repo: string, fn: () => T, o: RepoLockOptions = {}): T {
+  const path = repoLockPath(repo);
+  const until = Date.now() + (o.timeoutMs ?? 5 * 60_000);
+  const poll = o.pollMs ?? 250;
+  const staleMs = o.staleMs ?? 15 * 60_000;
+  for (;;) {
+    try {
+      writeFileSync(path, `${process.pid}\n`, { flag: 'wx' });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    let stale = false;
+    try {
+      const pid = Number(readFileSync(path, 'utf8').trim());
+      stale = !Number.isInteger(pid) || pid <= 0 || !pidAlive(pid) || Date.now() - statSync(path).mtimeMs > staleMs;
+    } catch {
+      // gone between the two reads: take it again
+      continue;
+    }
+    if (stale) {
+      rmSync(path, { force: true });
+      continue;
+    }
+    if (Date.now() > until) throw new Error(`another run holds the repo lock ${path}`);
+    nap(poll);
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(path, { force: true });
+  }
+}
+
+// A worktree per card on the card's branch, so the developer's checkout is
+// never touched. Fetching and adding worktrees change the shared repo, so
+// they happen under its lock.
+export function ensureWorktree(repo: string, path: string, branch: string, base: string, lock: RepoLockOptions = {}): void {
+  withRepoLock(
+    repo,
+    () => {
+      must(shRetry('git', ['fetch', 'origin'], repo), 'git fetch');
+      if (existsSync(path)) {
+        shRetry('git', ['pull', '--ff-only', 'origin', branch], path);
+        return;
+      }
+      sh('git', ['worktree', 'prune'], repo);
+      const remote = sh('git', ['rev-parse', '--verify', `origin/${branch}`], repo).ok;
+      const local = sh('git', ['rev-parse', '--verify', branch], repo).ok;
+      const args = remote
+        ? ['worktree', 'add', '-B', branch, path, `origin/${branch}`]
+        : local
+          ? ['worktree', 'add', path, branch]
+          : ['worktree', 'add', '-b', branch, path, `origin/${base}`];
+      must(shRetry('git', args, repo), 'git worktree add');
+    },
+    lock,
+  );
 }
 
 export function commitsAhead(worktree: string, base: string): number {
@@ -248,6 +339,12 @@ export function enforceCommitPolicy(worktree: string, from: string, policy: Comm
 
 // Removes a worktree and its branch. Errors are ignored: either may be gone already.
 export function removeWorktree(repo: string, worktree: string, branch: string): void {
-  sh('git', ['worktree', 'remove', '--force', worktree], repo);
-  sh('git', ['branch', '-D', branch], repo);
+  try {
+    withRepoLock(repo, () => {
+      sh('git', ['worktree', 'remove', '--force', worktree], repo);
+      sh('git', ['branch', '-D', branch], repo);
+    });
+  } catch {
+    // a busy repo is tidied up by the nightly clean
+  }
 }
