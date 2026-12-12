@@ -131,6 +131,9 @@ test('a POST without the header, or not JSON, is rejected', async () => {
 });
 
 test('a wrong Host is rejected, a configured name is allowed', async () => {
+  const refused = await call('/api/state', { host: `localhost:${h.port + 1}` });
+  assert.equal(refused.status, 403);
+  assert.match(String((refused.json as { error: string }).error), /127\.0\.0\.1:\d+.*same port.*--host-name/);
   assert.equal((await call('/api/state', { host: 'evil.example' })).status, 403);
   assert.equal((await call('/api/state', { host: `evil.example:${h.port}` })).status, 403);
   assert.equal((await call('/', { host: 'mac.tail1.ts.net' })).status, 200);

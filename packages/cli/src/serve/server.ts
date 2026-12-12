@@ -97,7 +97,7 @@ export function createServeServer(o: ServeOptions): Server {
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const host = req.headers.host;
-    if (!host || !ours(host)) return fail(res, 403, 'Unknown host.');
+    if (!host || !ours(host)) return fail(res, 403, `Unknown host. Open this page as 127.0.0.1:${port()}; an ssh tunnel must use the same port on both ends. Another name needs vsf serve --host-name.`);
     const origin = req.headers.origin;
     if (origin !== undefined) {
       let originHost = '';

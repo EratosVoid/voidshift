@@ -230,6 +230,9 @@ It listens on `127.0.0.1` only. Requests whose `Host` or `Origin` is not this
 server are refused, and actions need a custom header, so another website in
 your browser cannot drive it.
 
+Over ssh, forward the same port on both ends, since the page only answers to
+`127.0.0.1:4790`: `ssh -L 4790:127.0.0.1:4790 you@the-machine`.
+
 To open it from your phone or another machine, let Tailscale proxy it, then
 tell `vsf serve` the name you will use so that `Host` is accepted:
 
