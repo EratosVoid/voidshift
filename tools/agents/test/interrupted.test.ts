@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DEFAULTS, agentsDir, type Trigger, type Workflow } from '../src/config.ts';
 import { runCommand } from '../src/engine.ts';
 import { cronCard, hasResultLine, requeueInterrupted, runCard, type RunContext } from '../src/runner.ts';
-import { closeStale, listRuns, ownerCancelFile, runsDir, writeRun, type RunRecord } from '../src/state.ts';
+import { closeStale, listRuns, ownerCancelFile, readPending, runsDir, writeRun, type RunRecord } from '../src/state.ts';
 import type { Card } from '../src/linear.ts';
 import type { Tracker } from '../src/tracker.ts';
 import { COMMIT, agentRig, withPath } from './rig.ts';
@@ -150,6 +150,12 @@ test('a requeued run that is cut off again is failed, not queued a second time',
   const record = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')) as RunRecord;
   assert.equal(record.outcome, 'failed');
   assert.match(record.reason!, /cut off twice/);
+  // The card is parked on the tracker too, so it does not sit on a working label.
+  const [pending] = readPending(configDir);
+  assert.equal(pending!.card, 'ENG-1');
+  assert.deepEqual(pending!.add, ['vs-parked']);
+  assert.equal(pending!.dropStatus, true);
+  assert.match(pending!.comment, /Parked:.*cut off twice.*Add `go` again/s);
 });
 
 test('a card the owner moved on is left alone, and a tracker that is down is tried again', async () => {

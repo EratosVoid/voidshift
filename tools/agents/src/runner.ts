@@ -810,6 +810,15 @@ export async function requeueInterrupted(rc: Pick<RunContext, 'configDir' | 'con
     if (before?.outcome === 'interrupted' && before.requeuedAt && now - Date.parse(lastSeen(before)) < REQUEUE_WINDOW_MS) {
       writeRun(e.dir, { ...r, outcome: 'failed', reason: `${(r.reason ?? STOPPED_REASON).replace(/\.?$/, '.')} It was cut off twice, so it is not queued again.` });
       rc.log(`${e.card} was cut off twice, so it is not queued again.`);
+      // The card must not stay on a working label: park it on the tracker too,
+      // through the pending writes so an unreachable tracker is tried again.
+      try {
+        const comment = `**Parked:** ${(r.reason ?? STOPPED_REASON).replace(/\.?$/, '.')} It was cut off twice, so it is not queued again.\n\nAdd \`${r.trigger}\` again to retry.`;
+        const labelsOn = rc.config.workflows[r.workflow]?.writeBack?.labels !== false;
+        writePending(rc.configDir, [...readPending(rc.configDir), { card: e.card, comment, drop: [r.trigger], add: labelsOn ? [LABELS.parked] : [], dropStatus: labelsOn, source: r.source ?? 'linear' }]);
+      } catch {
+        // the run is already failed on disk; only the card's label is left as it was
+      }
       continue;
     }
     try {

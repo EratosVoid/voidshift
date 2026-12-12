@@ -43,7 +43,7 @@ export function plainReason(raw?: string): string {
   let m: RegExpExecArray | null;
   if (!r) return 'It stopped and gave no reason.';
   if (/without a RESULT line/.test(r)) return 'The agent stopped without saying if it finished.';
-  if (/cut off twice/.test(r)) return 'The run was cut off twice by restarts, so it was not queued again. Retry it.';
+  if (/cut off twice/.test(r)) return 'The run was cut off twice (a restart or a killed process), so it was not queued again. Retry it.';
   if ((m = /after (\d+) dev rounds/.exec(r))) return `Tests still failed after ${m[1]} tries.${/PR: /.test(r) ? ' The work is in a pull request.' : ''}`;
   if ((m = /after (\d+) plan rounds/.exec(r))) return `The plan still failed review after ${m[1]} tries.`;
   if (/OAuth session expired|authentication_error|Invalid API key|\/login/i.test(r)) return 'The Claude login had expired. Log in again, then retry.';
