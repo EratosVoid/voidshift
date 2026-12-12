@@ -385,7 +385,7 @@ async function promptWorkflow(
 async function setupWorkflows(ui: Ui, config: AgentsConfig, teams: Team[], log: (l: string) => void): Promise<void> {
   log(
     [
-      'A workflow starts when one of your Linear cards gets a label, then runs agents',
+      'A workflow starts when one of your cards (Linear or VoidTrack) gets a label, or on a schedule, then runs agents',
       'in order in a project. When a check (Plan review or QA) finds problems, the',
       'work goes back to the step that made it, Plan or Dev, with the findings, until',
       'the checks pass or the limit parks the card for you.',
@@ -1243,7 +1243,9 @@ const agents: Tool = {
     const name = await currentLinearUser(ctx.configDir);
     let useLinear = !!name;
     if (!name || !(await ui.confirm(`Keep using Linear as ${name}?`))) {
-      useLinear = await ui.confirm('Do you use Linear? Say no if your cards live in VoidTrack or you only run schedules.', true);
+      // A setup that already runs on VoidTrack or schedules alone is not asked to start using Linear.
+      const linearInUse = !Object.keys(config.workflows).length || trackersInUse(config).includes('linear');
+      useLinear = await ui.confirm('Do you use Linear? Say no if your cards live in VoidTrack or you only run schedules.', linearInUse);
       if (useLinear && !(await setupKey(ui, ctx.configDir))) throw new Error('Linear is not connected. Run vsf setup agents to retry.');
     }
 
@@ -1262,7 +1264,7 @@ const agents: Tool = {
       const ok = runnerService().start(ctx.home, [...ctx.selfCommand, 'agents', 'tick'], join(agentsDir(ctx.configDir), 'runner.log'));
       ctx.log(ok ? 'Runner started.' : 'Could not start the runner. Try vsf agents start.');
     }
-    ctx.log('In Claude Code or Codex, connect Linear too, then use /vs-plan, /vs-plan-review and /vs-publish on a card.');
+    ctx.log(useLinear ? 'In Claude Code or Codex, connect Linear too, then use /vs-plan, /vs-plan-review and /vs-publish on a card.' : 'In Claude Code or Codex you can also use /vs-plan, /vs-plan-review and /vs-publish yourself on a card.');
   },
 
   async uninstall(ctx) {
