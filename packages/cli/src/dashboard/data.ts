@@ -128,6 +128,8 @@ export interface WorkflowItem {
   name: string;
   triggers: { source: string; team?: string; label?: string; schedule?: string; task?: string }[];
   steps: string[];
+  // Per step: its label, whether it runs a shell command or an agent, and what it gives.
+  stepInfo?: { id: string; label: string; kind: 'agent' | 'command'; output?: string }[];
   maxRounds: number;
   project: string;
 }
