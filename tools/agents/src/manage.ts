@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { AGENTS, AGENT_FILE, DEFAULT_WORKSPACE, OUTPUTS, STEP_ID, WORKSPACE_NAME, isBuiltin, readAgentFolder, stepFile, type AgentsConfig, type Step, type StepDef, type StepId, type Trigger, type Workflow, describeTrigger, triggerSpec } from './config.ts';
+import { AGENTS, AGENT_FILE, DEFAULT_WORKSPACE, OUTPUTS, STEP_ID, WORKSPACE_NAME, isBuiltin, outputOf, readAgentFolder, stepFile, type AgentsConfig, type Step, type StepDef, type StepId, type Trigger, type Workflow, describeTrigger, triggerSpec } from './config.ts';
 import { parseCron } from './cron.ts';
 import { LABELS } from './workflow.ts';
 
@@ -49,6 +49,10 @@ export function validateStep(step: Step, config: Pick<AgentsConfig, 'enabled'> &
   if (step.timeoutMinutes !== undefined && !isInt(step.timeoutMinutes, 1, 480)) problems.push(`${name} timeoutMinutes must be a whole number from 1 to 480.`);
   if (step.write !== undefined && typeof step.write !== 'boolean') problems.push(`${name} write must be true or false.`);
   else if (step.write === false && step.output === 'commits') problems.push(`${name} makes commits, so write cannot be false.`);
+  if (step.push !== undefined) {
+    if (typeof step.push !== 'boolean') problems.push(`${name} push must be true or false.`);
+    else if (step.output !== 'commits') problems.push(`${name} makes no commits, so it takes no push setting.`);
+  }
   return problems;
 }
 
@@ -81,6 +85,14 @@ export function validateWorkflow(config: Pick<AgentsConfig, 'enabled' | 'project
   const labels = new Set([workflow, ...Object.values(config.workflows ?? {})].flatMap((w) => (Array.isArray(w.triggers) ? w.triggers : []).map((t) => (t as { label?: string }).label)));
   for (const id of ids) {
     if (labels.has(LABELS.step(id))) problems.push(`Step ${id} would label the card ${LABELS.step(id)}, which a workflow starts on. Rename the step.`);
+  }
+  // A commits step that keeps its commits local needs a publish step after it, or the work never leaves the box.
+  if (Array.isArray(workflow.steps)) {
+    workflow.steps.forEach((s, i) => {
+      if (typeof s === 'string' || s.output !== 'commits' || s.push !== false) return;
+      const later = workflow.steps.slice(i + 1).some((t) => outputOf(t) === 'publish');
+      if (!later) problems.push(`Step ${s.id} keeps its commits local (push false), so it needs a publish step after it.`);
+    });
   }
   if (!config.projects[workflow.project]) problems.push(`Project ${workflow.project} does not exist.`);
   if (!isInt(workflow.maxRounds, 1, 9)) problems.push('Rounds must be a whole number from 1 to 9.');

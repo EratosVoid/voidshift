@@ -482,6 +482,13 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
         await postPlan();
         const rec = begin(def);
         push(worktree, card.branchName);
+        // After a commits step that kept its rounds local, this is the push that
+        // opens the draft PR. Before any commits (vs-publish) there is nothing to open.
+        if (commitsAhead(worktree, base) > 0) {
+          prUrl = ensureDraftPr(worktree, card.branchName, base, `${card.identifier}: ${card.title}`, card.url);
+          record.prUrl = prUrl;
+          save();
+        }
         end(rec, 'pushed');
         await reportStep(def, rec);
       } else if (def.output === 'commits') {
@@ -504,10 +511,13 @@ export async function runCard(card: Card, trigger: Trigger, workflowName: string
         // Only this round's commits, which are not pushed yet.
         const fixed = enforceCommitPolicy(worktree, before, config.commits ?? {});
         if (fixed) say(`applied the commit policy to ${fixed} commit${fixed === 1 ? '' : 's'}`);
-        push(worktree, card.branchName);
-        prUrl = ensureDraftPr(worktree, card.branchName, base, `${card.identifier}: ${card.title}`, card.url);
-        record.prUrl = prUrl;
-        save();
+        // A step with push false keeps its rounds local; a later publish step pushes.
+        if (def.push !== false) {
+          push(worktree, card.branchName);
+          prUrl = ensureDraftPr(worktree, card.branchName, base, `${card.identifier}: ${card.title}`, card.url);
+          record.prUrl = prUrl;
+          save();
+        }
         runs.dev++;
       } else {
         // A step with no output the workflow reads: it runs once and must finish.
