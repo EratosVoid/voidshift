@@ -41,6 +41,10 @@ export interface StepDef {
   model?: string;
   timeoutMinutes?: number;
   write?: boolean;
+  // Commits steps only. False keeps the commits local: a later publish step
+  // pushes them and opens the draft PR, so review and check rounds in between
+  // cost no CI. Unset or true pushes after every round, as before.
+  push?: boolean;
 }
 
 // A built-in step by id, or a step an agent folder defines.
@@ -365,6 +369,8 @@ export interface ResolvedStep {
   command?: string;
   // The workflow its HANDOFF lines queue cards for.
   handoff?: string;
+  // A commits step pushes its round and opens the draft PR when this is true.
+  push?: boolean;
 }
 
 const packDir = fileURLToPath(new URL('../pack/', import.meta.url));
@@ -403,6 +409,7 @@ export function resolveStep(step: Step, config: Pick<AgentsConfig, 'engine' | 'm
     model: step.model ?? config.models[step.output === 'verdict' ? 'review' : 'dev'],
     timeoutMs: (step.timeoutMinutes ?? config.timeoutMinutes) * 60_000,
     write: step.write ?? step.output === 'commits',
+    push: step.output === 'commits' ? step.push !== false : undefined,
     prompt: () => {
       const file = stepFile(step, dir);
       if (!file) throw new Error(`Step ${step.id} has no prompt or skill.`);

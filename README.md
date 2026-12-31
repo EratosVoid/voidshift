@@ -214,7 +214,10 @@ it. Steps are the built-in ids above or your own:
 A step's `output` is `plan`, `verdict`, `commits`, `publish` or `none`; a failed
 `verdict` sends the work back to the nearest `plan` or `commits` step. `engine`,
 `model` and `timeoutMinutes` fall back to the config, and `write` to true only
-for `commits`. A `publish` step takes no prompt; the others take one `prompt`
+for `commits`. A `commits` step pushes its round and opens a draft PR each time
+it runs; with `"push": false` it keeps its commits local, and a later `publish`
+step pushes once and opens the draft PR, so review and check rounds before it cost
+no CI. A `publish` step takes no prompt; the others take one `prompt`
 file or `skill`, which must ask for a `RESULT:` line (`plan`, `commits`) or a
 `VERDICT:` line (`verdict`). `writeBack` applies to card runs: `state` moves a
 verified card there (`null` never moves it), `labels: false` only takes the
