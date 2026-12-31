@@ -240,8 +240,11 @@ const cronRun = (outcome: string, minutesAgo: number, over = {}) => {
 test('status aggregates jobs with handed counts and the last failure', async () => {
   const { configDir, logs, ctx } = setup();
   const stamp = (n: number) => `2026-10-2${n}T10-00-00-000Z`;
-  writeRunFixture(configDir, 'TETHERQASCOUT-1', stamp(1), cronRun('done', 30, { steps: [{ step: 's', label: 'Scout', startedAt: nowIso(31), handoffs: ['ENG-1', 'ENG-2'] }] }));
-  writeRunFixture(configDir, 'TETHERQASCOUT-2', stamp(2), cronRun('failed', 10, { reason: 'Boom.', steps: [{ step: 's', label: 'Scout', startedAt: nowIso(11), summary: 'hi', handoffs: ['ENG-3'] }] }));
+  // Both runs must fall on today whatever time the test runs, even just after midnight.
+  const sinceMidnight = (Date.now() - new Date().setHours(0, 0, 0, 0)) / 60_000;
+  const ago = (share: number) => sinceMidnight * share;
+  writeRunFixture(configDir, 'TETHERQASCOUT-1', stamp(1), cronRun('done', ago(0.6), { steps: [{ step: 's', label: 'Scout', startedAt: nowIso(ago(0.7)), handoffs: ['ENG-1', 'ENG-2'] }] }));
+  writeRunFixture(configDir, 'TETHERQASCOUT-2', stamp(2), cronRun('failed', ago(0.2), { reason: 'Boom.', steps: [{ step: 's', label: 'Scout', startedAt: nowIso(ago(0.3)), summary: 'hi', handoffs: ['ENG-3'] }] }));
   const [job] = jobSummaries(readAgentsConfig(configDir), (await import('../src/state.ts')).listRuns(configDir), []);
   assert.equal(job!.workflow, 'nightly');
   assert.equal(job!.last!.outcome, 'failed');
