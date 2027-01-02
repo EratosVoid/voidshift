@@ -58,6 +58,28 @@ test('enforceCommitPolicy rewrites only the new commits and keeps every tree', (
   assert.equal(enforceCommitPolicy(dir, pushed, { signOff: true, dropAiTrailers: true }), 0, 'nothing left to change');
 });
 
+test('enforceCommitPolicy leaves commits merged in from a remote branch alone', () => {
+  const { dir, git, save } = repo();
+  const base = save('a.txt', 'Base');
+  const remote = mkdtempSync(join(tmpdir(), 'vsf-remote-'));
+  assert.equal(spawnSync('git', ['init', '-q', '--bare', remote]).status, 0);
+  git('remote', 'add', 'origin', remote);
+  git('checkout', '-q', '-b', 'staging');
+  const staging = save('s.txt', `Someone else on staging\n\n${AI}`);
+  git('push', '-q', 'origin', 'staging');
+  git('checkout', '-q', 'main');
+  save('b.txt', `Branch work\n\n${AI}`);
+  const before = git('rev-parse', 'HEAD');
+  git('merge', '-q', '--no-ff', '-m', `Merge staging\n\n${AI}`, 'origin/staging');
+  const changed = enforceCommitPolicy(dir, before, { signOff: true, dropAiTrailers: true });
+  assert.equal(changed, 1, 'only the merge commit itself');
+  assert.equal(git('rev-parse', 'HEAD^2'), staging, 'the merge still points at the real staging commit');
+  assert.equal(git('merge-base', 'HEAD', 'origin/staging'), staging);
+  assert.ok(!git('log', '-1', '--format=%B', 'HEAD').includes('Co-Authored-By'));
+  assert.equal(git('rev-parse', 'HEAD^1'), before);
+  assert.notEqual(base, staging);
+});
+
 test('with the policy off, commits are left alone', () => {
   const { dir, git, save } = repo();
   const first = save('a.txt', 'One');

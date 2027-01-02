@@ -296,14 +296,15 @@ export function applyPolicy(message: string, policy: CommitPolicy, signer: strin
 }
 
 // Rewrites the commits after `from` up to HEAD so their messages follow the
-// policy. Trees, authors and dates stay as they were; only commits not yet
-// pushed may be passed. Returns how many changed.
+// policy. Trees, authors and dates stay as they were. Commits already on a
+// remote branch are left alone, so a merge of the base keeps pointing at the
+// real base instead of rewritten copies. Returns how many changed.
 export function enforceCommitPolicy(worktree: string, from: string, policy: CommitPolicy): number {
   if (!policy.signOff && !policy.dropAiTrailers) return 0;
   const name = sh('git', ['config', 'user.name'], worktree).stdout;
   const email = sh('git', ['config', 'user.email'], worktree).stdout;
   const signer = name && email ? `${name} <${email}>` : null;
-  const list = sh('git', ['rev-list', '--reverse', '--parents', `${from}..HEAD`], worktree);
+  const list = sh('git', ['rev-list', '--reverse', '--parents', `${from}..HEAD`, '--not', '--remotes'], worktree);
   if (!list.ok || !list.stdout) return 0;
   const map = new Map<string, string>();
   let changed = 0;
